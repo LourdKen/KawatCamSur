@@ -1,5 +1,3 @@
-
-import asyncio
 import flet as ft
 
 from app import theme
@@ -20,11 +18,14 @@ from database import init_db
 # ==================================================
 
 APP_NAME = "KawatCamSur"
-MOBILE_BREAKPOINT = 700
+APP_TAGLINE = "Find Your Game, Find Your People"
+
+# Use bottom navigation on phones and portrait tablets.
+# Use sidebar navigation on larger screens.
+MOBILE_BREAKPOINT = 900
 
 DARK_BG = "#0B1120"
 GREEN = "#84CC16"
-TEAL = "#14B8A6"
 
 
 # ==================================================
@@ -47,6 +48,14 @@ PAGE_ICONS = {
     "Profile": ft.Icons.PERSON_OUTLINE,
 }
 
+MOBILE_LABELS = {
+    "Dashboard": "Home",
+    "Find Partners": "Partners",
+    "Sports Venues": "Venues",
+    "Recommendations": "Recommend",
+    "Profile": "Profile",
+}
+
 
 # ==================================================
 # MAIN APPLICATION
@@ -66,113 +75,22 @@ def main(page: ft.Page):
 
     current_page = "Dashboard"
     app_started = False
-    animation_running = False
     current_user = None
+    is_mobile = False
 
     # ----------------------------------------------
-    # SUBTLE BACKGROUND LIGHTING
+    # RESPONSIVE CONTENT PADDING
     # ----------------------------------------------
 
-    green_glow = ft.Container(
-        width=520,
-        height=520,
-        border_radius=260,
-        gradient=ft.RadialGradient(
-            colors=[
-                "#3384CC16",
-                "#1884CC16",
-                "#0084CC16",
-            ],
-        ),
-        offset=ft.Offset(-0.35, -0.35),
-        animate_offset=ft.Animation(
-            9000,
-            ft.AnimationCurve.EASE_IN_OUT,
-        ),
-        opacity=0.8,
-    )
+    def get_content_padding():
+        width = page.width or 800
 
-    teal_glow = ft.Container(
-        width=560,
-        height=560,
-        border_radius=280,
-        gradient=ft.RadialGradient(
-            colors=[
-                "#3314B8A6",
-                "#1814B8A6",
-                "#0014B8A6",
-            ],
-        ),
-        offset=ft.Offset(0.45, 0.35),
-        animate_offset=ft.Animation(
-            11000,
-            ft.AnimationCurve.EASE_IN_OUT,
-        ),
-        opacity=0.7,
-    )
-
-    background_layer = ft.Container(
-        expand=True,
-        gradient=ft.LinearGradient(
-            begin=ft.Alignment.TOP_LEFT,
-            end=ft.Alignment.BOTTOM_RIGHT,
-            colors=[
-                "#0B1120",
-                "#101B2D",
-                "#0B1120",
-            ],
-        ),
-        content=ft.Stack(
-            controls=[
-                green_glow,
-                teal_glow,
-            ],
-        ),
-    )
-
-    # ----------------------------------------------
-    # BACKGROUND ANIMATION
-    # ----------------------------------------------
-
-    async def animate_background():
-
-        nonlocal animation_running
-
-        if animation_running:
-            return
-
-        animation_running = True
-
-        try:
-            while app_started:
-
-                if theme.current_theme == "dark":
-                    green_glow.offset = ft.Offset(0.25, 0.15)
-                    teal_glow.offset = ft.Offset(-0.25, -0.15)
-                else:
-                    green_glow.offset = ft.Offset(-0.35, -0.35)
-                    teal_glow.offset = ft.Offset(0.45, 0.35)
-
-                page.update()
-
-                await asyncio.sleep(9)
-
-                if not app_started:
-                    break
-
-                if theme.current_theme == "dark":
-                    green_glow.offset = ft.Offset(-0.35, -0.35)
-                    teal_glow.offset = ft.Offset(0.45, 0.35)
-
-                page.update()
-
-                await asyncio.sleep(9)
-
-        except Exception as error:
-            print("Background animation:", error)
-
-        finally:
-            animation_running = False
+        if width < 500:
+            return 10
+        elif width < MOBILE_BREAKPOINT:
+            return 15
+        else:
+            return 22
 
     # ----------------------------------------------
     # MAIN UI CONTAINERS
@@ -180,13 +98,25 @@ def main(page: ft.Page):
 
     content_area = ft.Container(
         expand=True,
-        padding=20,
-        bgcolor="#00000000",
+        padding=15,
+        bgcolor=DARK_BG,
     )
 
     sidebar = ft.Container(
-        width=255,
+        width=245,
         padding=20,
+    )
+
+    mobile_header = ft.Container(
+        width=float("inf"),
+        padding=ft.Padding.only(
+            left=15,
+            right=10,
+            top=8,
+            bottom=6,
+        ),
+        bgcolor=DARK_BG,
+        visible=False,
     )
 
     mobile_nav = ft.Container(
@@ -216,35 +146,64 @@ def main(page: ft.Page):
             else ft.ThemeMode.DARK
         )
 
-        page.bgcolor = (
-            "#F1F5F9"
-            if new_theme == "light"
-            else DARK_BG
-        )
-
-        background_layer.gradient = (
-            ft.LinearGradient(
-                begin=ft.Alignment.TOP_LEFT,
-                end=ft.Alignment.BOTTOM_RIGHT,
-                colors=[
-                    "#F1F5F9",
-                    "#E2E8F0",
-                    "#F8FAFC",
-                ],
-            )
-            if new_theme == "light"
-            else ft.LinearGradient(
-                begin=ft.Alignment.TOP_LEFT,
-                end=ft.Alignment.BOTTOM_RIGHT,
-                colors=[
-                    "#0B1120",
-                    "#101B2D",
-                    "#0B1120",
-                ],
-            )
-        )
-
         refresh_page()
+
+    def make_theme_button():
+
+        colors = theme.get_colors()
+
+        return ft.IconButton(
+            icon=(
+                ft.Icons.LIGHT_MODE
+                if theme.current_theme == "dark"
+                else ft.Icons.DARK_MODE
+            ),
+            icon_color=colors["GREEN"],
+            icon_size=22,
+            tooltip="Switch Light/Dark Mode",
+            on_click=toggle_theme,
+        )
+
+    # ----------------------------------------------
+    # MOBILE AND TABLET HEADER
+    # ----------------------------------------------
+
+    def update_mobile_header():
+
+        colors = theme.get_colors()
+
+        mobile_header.bgcolor = colors["BG"]
+        mobile_header.border = None
+
+        mobile_header.content = ft.Row(
+            controls=[
+                ft.Column(
+                    controls=[
+                        ft.Text(
+                            APP_NAME,
+                            size=21,
+                            weight=ft.FontWeight.BOLD,
+                            color=colors["GREEN"],
+                        ),
+
+                        ft.Text(
+                            APP_TAGLINE,
+                            size=10,
+                            color=colors["MUTED"],
+                            weight=ft.FontWeight.W_500,
+                        ),
+                    ],
+                    spacing=1,
+                    tight=True,
+                ),
+
+                ft.Container(expand=True),
+
+                make_theme_button(),
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
 
     # ----------------------------------------------
     # PAGE HEADER AND CONTENT
@@ -254,17 +213,7 @@ def main(page: ft.Page):
 
         colors = theme.get_colors()
 
-        theme_button = ft.IconButton(
-            icon=(
-                ft.Icons.LIGHT_MODE
-                if theme.current_theme == "dark"
-                else ft.Icons.DARK_MODE
-            ),
-            icon_color=colors["GREEN"],
-            icon_size=23,
-            tooltip="Switch Light/Dark Mode",
-            on_click=toggle_theme,
-        )
+        theme_button = make_theme_button()
 
         if name == "Profile":
 
@@ -280,17 +229,20 @@ def main(page: ft.Page):
 
         return ft.Container(
             expand=True,
-            bgcolor="#00000000",
+            bgcolor=colors["BG"],
             content=ft.Column(
                 controls=[
+                    # DESKTOP THEME BUTTON
                     ft.Row(
                         controls=[
                             ft.Container(expand=True),
                             theme_button,
                         ],
                         alignment=ft.MainAxisAlignment.END,
+                        visible=not is_mobile,
                     ),
 
+                    # CURRENT PAGE
                     ft.Container(
                         expand=True,
                         content=page_content,
@@ -361,6 +313,7 @@ def main(page: ft.Page):
 
         sidebar.content = ft.Column(
             controls=[
+                # APP BRANDING
                 ft.Container(
                     padding=ft.Padding.only(
                         top=8,
@@ -376,10 +329,10 @@ def main(page: ft.Page):
                             ),
 
                             ft.Text(
-                                "SPORTS COMMUNITY",
-                                size=9,
+                                APP_TAGLINE,
+                                size=10,
                                 color=colors["MUTED"],
-                                weight=ft.FontWeight.BOLD,
+                                weight=ft.FontWeight.W_500,
                             ),
                         ],
                         spacing=4,
@@ -431,7 +384,7 @@ def main(page: ft.Page):
         )
 
     # ----------------------------------------------
-    # MOBILE BOTTOM NAVIGATION
+    # MOBILE AND TABLET BOTTOM NAVIGATION
     # ----------------------------------------------
 
     def make_mobile_item(name):
@@ -443,7 +396,7 @@ def main(page: ft.Page):
             expand=True,
             padding=ft.Padding.symmetric(
                 vertical=8,
-                horizontal=2,
+                horizontal=1,
             ),
             alignment=ft.Alignment.CENTER,
             bgcolor=(
@@ -452,6 +405,7 @@ def main(page: ft.Page):
             ),
             border_radius=10,
             on_click=lambda e: navigate(name),
+            ink=True,
             content=ft.Column(
                 controls=[
                     ft.Icon(
@@ -461,11 +415,11 @@ def main(page: ft.Page):
                             if active
                             else colors["MUTED"]
                         ),
-                        size=20,
+                        size=19,
                     ),
 
                     ft.Text(
-                        name,
+                        MOBILE_LABELS[name],
                         size=9,
                         color=(
                             colors["WHITE"]
@@ -477,6 +431,7 @@ def main(page: ft.Page):
                 ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=4,
+                tight=True,
             ),
         )
 
@@ -499,6 +454,7 @@ def main(page: ft.Page):
                 for name in PAGES
             ],
             spacing=2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
     # ----------------------------------------------
@@ -508,9 +464,15 @@ def main(page: ft.Page):
     def update_navigation():
 
         update_sidebar()
+        update_mobile_header()
         update_mobile_navigation()
 
     def refresh_page():
+
+        colors = theme.get_colors()
+
+        content_area.bgcolor = colors["BG"]
+        content_area.padding = get_content_padding()
 
         content_area.content = build_page_content(
             current_page
@@ -546,6 +508,7 @@ def main(page: ft.Page):
 
     root = ft.Column(
         controls=[
+            mobile_header,
             main_row,
             mobile_nav,
         ],
@@ -555,17 +518,32 @@ def main(page: ft.Page):
 
     def update_layout(e=None):
 
+        nonlocal is_mobile
+
         if not app_started:
             return
 
-        is_mobile = (
-            (page.width or 800) < MOBILE_BREAKPOINT
-        )
+        width = page.width or 800
 
-        sidebar.visible = not is_mobile
-        mobile_nav.visible = is_mobile
+        new_mobile_state = width < MOBILE_BREAKPOINT
 
-        page.update()
+        # Update padding when screen size changes.
+        content_area.padding = get_content_padding()
+
+        # Rebuild only when switching between
+        # sidebar and bottom navigation layouts.
+        if new_mobile_state != is_mobile:
+
+            is_mobile = new_mobile_state
+
+            sidebar.visible = not is_mobile
+            mobile_header.visible = is_mobile
+            mobile_nav.visible = is_mobile
+
+            refresh_page()
+
+        else:
+            page.update()
 
     # ----------------------------------------------
     # LOGIN AND SIGNUP SCREENS
@@ -633,30 +611,29 @@ def main(page: ft.Page):
     def show_app():
 
         nonlocal app_started
+        nonlocal is_mobile
 
         app_started = True
 
         page.padding = 0
         page.spacing = 0
-        page.bgcolor = DARK_BG
+        page.bgcolor = theme.get_colors()["BG"]
+
+        width = page.width or 800
+
+        is_mobile = width < MOBILE_BREAKPOINT
+
+        content_area.padding = get_content_padding()
 
         page.clean()
 
-        page.add(
-            ft.Stack(
-                controls=[
-                    background_layer,
-                    root,
-                ],
-                expand=True,
-            )
-        )
+        page.add(root)
 
-        update_navigation()
+        sidebar.visible = not is_mobile
+        mobile_header.visible = is_mobile
+        mobile_nav.visible = is_mobile
+
         refresh_page()
-        update_layout()
-
-        page.run_task(animate_background)
 
     # ----------------------------------------------
     # APPLICATION STARTUP

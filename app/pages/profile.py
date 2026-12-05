@@ -58,6 +58,7 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         min_lines=3,
         max_lines=4,
         border_radius=10,
+        expand=True,
     )
 
     # SPORTS PREFERENCES
@@ -77,15 +78,18 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         hint_text="Type a sport not listed above",
         visible=False,
         border_radius=10,
+        expand=True,
     )
 
     def update_sports(e):
+        sport = e.control.label
+
         if e.control.value:
-            if e.control.label not in selected_sports:
-                selected_sports.append(e.control.label)
+            if sport not in selected_sports:
+                selected_sports.append(sport)
         else:
-            if e.control.label in selected_sports:
-                selected_sports.remove(e.control.label)
+            if sport in selected_sports:
+                selected_sports.remove(sport)
 
         e.page.update()
 
@@ -100,8 +104,10 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
 
     def toggle_other_sport(e):
         other_sport_field.visible = e.control.value
+
         if not e.control.value:
             other_sport_field.value = ""
+
         e.page.update()
 
     other_checkbox = ft.Checkbox(
@@ -131,6 +137,7 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         "",
         color=colors["GREEN"],
         size=13,
+        text_align=ft.TextAlign.CENTER,
     )
 
     profile_name = ft.Text(
@@ -152,6 +159,7 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
 
     def confirm_logout(e):
         e.page.pop_dialog()
+
         if on_logout:
             on_logout()
 
@@ -230,7 +238,9 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         profile_name.value = new_name
         profile_email.value = profile_data["email"]
 
-        status_message.value = "Profile completed! Database saving is not connected yet."
+        status_message.value = (
+            "Profile completed! Database saving is not connected yet."
+        )
         status_message.color = colors["GREEN"]
 
         e.page.update()
@@ -240,18 +250,24 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
 
     # PROFILE CARD
     profile_card = ft.Container(
-        width=680,
-        padding=25,
+        width=float("inf"),
+        padding=ft.Padding(
+            left=16,
+            right=16,
+            top=20,
+            bottom=20,
+        ),
         border_radius=18,
         bgcolor=colors["CARD"],
         border=ft.Border.all(1, colors["BORDER"]),
         content=ft.Column(
             controls=[
+                # PROFILE HEADER
                 ft.Row(
                     controls=[
                         ft.Icon(
                             ft.Icons.ACCOUNT_CIRCLE,
-                            size=48,
+                            size=45,
                             color=colors["GREEN"],
                         ),
                         ft.Column(
@@ -263,11 +279,13 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
                             expand=True,
                         ),
                     ],
-                    spacing=15,
+                    spacing=12,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
 
                 ft.Divider(color=colors["BORDER"]),
 
+                # PERSONAL INFORMATION
                 ft.Text(
                     "Personal Information",
                     size=18,
@@ -283,6 +301,7 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
 
                 ft.Divider(color=colors["BORDER"]),
 
+                # SPORTS PREFERENCES
                 ft.Text(
                     "Sports Preferences",
                     size=18,
@@ -301,61 +320,82 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
 
                 status_message,
 
-                ft.Button(
-                    "Save Profile",
-                    icon=ft.Icons.SAVE,
-                    on_click=save_profile,
-                    bgcolor=colors["GREEN"],
-                    color="#0B1120",
-                    width=200,
+                # SAVE BUTTON
+                ft.Container(
+                    content=ft.Button(
+                        "Save Profile",
+                        icon=ft.Icons.SAVE,
+                        on_click=save_profile,
+                        bgcolor=colors["GREEN"],
+                        color="#0B1120",
+                        width=200,
+                    ),
+                    alignment=ft.Alignment.CENTER,
                 ),
 
                 ft.Divider(color=colors["BORDER"]),
 
-                ft.Button(
-                    "Log Out",
-                    icon=ft.Icons.LOGOUT,
-                    on_click=open_logout_dialog,
-                    bgcolor=colors["CARD"],
-                    color=ft.Colors.RED,
-                    width=200,
+                # LOGOUT BUTTON
+                ft.Container(
+                    content=ft.Button(
+                        "Log Out",
+                        icon=ft.Icons.LOGOUT,
+                        on_click=open_logout_dialog,
+                        bgcolor=colors["CARD"],
+                        color=ft.Colors.RED,
+                        width=200,
+                    ),
+                    alignment=ft.Alignment.CENTER,
                 ),
             ],
-            spacing=15,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=14,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )
 
+    # RESPONSIVE PAGE
     return ft.Container(
         expand=True,
+        width=float("inf"),
         bgcolor=colors["BG"],
-        padding=20,
+        padding=ft.Padding(
+            left=10,
+            right=10,
+            top=12,
+            bottom=12,
+        ),
         content=ft.Column(
             controls=[
+                # PAGE TITLE
                 ft.Text(
                     "My Profile",
-                    size=30,
+                    size=28,
                     weight=ft.FontWeight.BOLD,
                     color=colors["WHITE"],
                 ),
+
                 ft.Text(
-                    "Complete your profile to introduce yourself to the sports community.",
+                    "Complete your profile to introduce yourself "
+                    "to the sports community.",
                     size=13,
                     color=colors["MUTED"],
-                    text_align=ft.TextAlign.CENTER,
                 ),
-                ft.Row(
+
+                # VERTICALLY SCROLLABLE PROFILE
+                ft.Container(
                     expand=True,
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    vertical_alignment=ft.CrossAxisAlignment.START,
-                    scroll=ft.ScrollMode.AUTO,
-                    controls=[
-                        profile_card,
-                    ],
+                    width=float("inf"),
+                    content=ft.Column(
+                        controls=[
+                            profile_card,
+                        ],
+                        scroll=ft.ScrollMode.AUTO,
+                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                    ),
                 ),
             ],
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=12,
-            scroll=ft.ScrollMode.AUTO,
+            expand=True,
+            spacing=10,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )

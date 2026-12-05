@@ -138,7 +138,7 @@ def build():
         focused_border_color=colors["GREEN"],
         border_radius=10,
         text_size=14,
-        width=220,
+        expand=True,
     )
 
     # =====================================
@@ -170,7 +170,8 @@ def build():
     )
 
     map_container = ft.Container(
-        height=430,
+        width=float("inf"),
+        height=400,
         border=ft.Border.all(1, colors["BORDER"]),
         border_radius=12,
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
@@ -181,7 +182,10 @@ def build():
     # VENUE LIST
     # =====================================
 
-    venue_list = ft.Column(spacing=10)
+    venue_list = ft.Column(
+        spacing=10,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
 
     result_count = ft.Text(
         "0 venues found",
@@ -194,12 +198,14 @@ def build():
     # =====================================
 
     def get_filtered_venues():
+
         query = (search_field.value or "").strip().lower()
         selected_sport = sport_dropdown.value or "All Sports"
 
         results = []
 
         for venue in venues:
+
             searchable_text = (
                 venue["name"] + " "
                 + venue["location"] + " "
@@ -223,19 +229,20 @@ def build():
     # =====================================
 
     async def select_venue(e, venue):
+
         nonlocal selected_venue
 
         selected_venue = venue
 
-        # Update venue details
         selected_name.value = venue["name"]
         selected_location.value = venue["location"]
+
         selected_sports.value = (
             "Sports: " + ", ".join(venue["sports"])
         )
+
         selected_description.value = venue["description"]
 
-        # Prepare directions
         directions_url = (
             "https://www.google.com/maps/dir/?api=1"
             f"&destination={venue['latitude']},{venue['longitude']}"
@@ -247,12 +254,10 @@ def build():
             target=ft.UrlTarget.BLANK,
         )
 
-        # Highlight selected marker
         marker_layer.markers = create_markers(
             get_filtered_venues()
         )
 
-        # Center map on selected venue
         await sports_map.center_on(
             point=ftm.MapLatitudeLongitude(
                 latitude=venue["latitude"],
@@ -261,7 +266,6 @@ def build():
             zoom=14,
         )
 
-        # Refresh cards to highlight selected venue
         venue_list.controls = [
             create_venue_card(v)
             for v in get_filtered_venues()
@@ -274,6 +278,7 @@ def build():
     # =====================================
 
     def marker_click_handler(venue):
+
         async def handle_click(e):
             await select_venue(e, venue)
 
@@ -284,9 +289,11 @@ def build():
     # =====================================
 
     def create_markers(filtered_venues):
+
         markers = []
 
         for venue in filtered_venues:
+
             is_selected = (
                 selected_venue is not None
                 and selected_venue["name"] == venue["name"]
@@ -317,6 +324,7 @@ def build():
     # =====================================
 
     def create_venue_card(venue):
+
         is_selected = (
             selected_venue is not None
             and selected_venue["name"] == venue["name"]
@@ -326,6 +334,7 @@ def build():
             await select_venue(e, venue)
 
         return ft.Container(
+            width=float("inf"),
             padding=15,
             bgcolor=(
                 colors["ACTIVE_BG"]
@@ -353,6 +362,7 @@ def build():
                             size=23,
                         ),
                     ),
+
                     ft.Column(
                         controls=[
                             ft.Text(
@@ -360,12 +370,16 @@ def build():
                                 size=14,
                                 weight=ft.FontWeight.BOLD,
                                 color=colors["WHITE"],
+                                max_lines=2,
+                                overflow=ft.TextOverflow.ELLIPSIS,
                             ),
+
                             ft.Text(
                                 venue["location"],
                                 size=12,
                                 color=colors["MUTED"],
                             ),
+
                             ft.Text(
                                 ", ".join(venue["sports"]),
                                 size=11,
@@ -375,12 +389,14 @@ def build():
                         spacing=4,
                         expand=True,
                     ),
+
                     ft.Icon(
                         ft.Icons.CHEVRON_RIGHT,
                         color=colors["MUTED"],
                     ),
                 ],
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=10,
             ),
         )
 
@@ -389,39 +405,42 @@ def build():
     # =====================================
 
     def update_results(e=None):
+
         nonlocal selected_venue
 
         filtered_venues = get_filtered_venues()
 
-        # Clear selection if it is no longer in results
         if (
             selected_venue is not None
             and selected_venue not in filtered_venues
         ):
+
             selected_venue = None
 
             selected_name.value = "No venue selected"
+
             selected_location.value = (
                 "Select a marker or venue card to view details."
             )
+
             selected_sports.value = ""
             selected_description.value = ""
 
             directions_button.disabled = True
             directions_button.action = None
 
-        # Update markers
         marker_layer.markers = create_markers(filtered_venues)
 
-        # Update venue cards
         venue_list.controls = [
             create_venue_card(venue)
             for venue in filtered_venues
         ]
 
         if not filtered_venues:
+
             venue_list.controls.append(
                 ft.Container(
+                    width=float("inf"),
                     padding=20,
                     bgcolor=colors["CARD"],
                     border_radius=12,
@@ -445,18 +464,100 @@ def build():
     # =====================================
 
     def reset_filters(e):
+
         search_field.value = ""
         sport_dropdown.value = "All Sports"
+
         update_results(e)
 
     search_field.on_change = update_results
     sport_dropdown.on_select = update_results
 
     # =====================================
+    # RESPONSIVE SEARCH AND FILTERS
+    # =====================================
+
+    filters_container = ft.Container(
+        width=float("inf"),
+        padding=15,
+        bgcolor=colors["CARD"],
+        border=ft.Border.all(1, colors["BORDER"]),
+        border_radius=12,
+        content=ft.Column(
+            controls=[
+                search_field,
+
+                ft.Row(
+                    controls=[
+                        sport_dropdown,
+
+                        ft.IconButton(
+                            icon=ft.Icons.RESTART_ALT,
+                            icon_color=colors["GREEN"],
+                            tooltip="Reset filters",
+                            on_click=reset_filters,
+                        ),
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ],
+            spacing=12,
+        ),
+    )
+
+    # =====================================
+    # SELECTED VENUE DETAILS
+    # =====================================
+
+    details_container = ft.Container(
+        width=float("inf"),
+        padding=18,
+        bgcolor=colors["CARD"],
+        border=ft.Border.all(1, colors["BORDER"]),
+        border_radius=12,
+        content=ft.Column(
+            controls=[
+                ft.Row(
+                    controls=[
+                        ft.Icon(
+                            ft.Icons.LOCATION_ON,
+                            color=ft.Colors.RED,
+                        ),
+
+                        ft.Text(
+                            "Venue Details",
+                            size=17,
+                            weight=ft.FontWeight.BOLD,
+                            color=colors["WHITE"],
+                        ),
+                    ],
+                    spacing=8,
+                ),
+
+                selected_name,
+                selected_location,
+                selected_sports,
+
+                ft.Divider(
+                    color=colors["BORDER"],
+                ),
+
+                selected_description,
+
+                directions_button,
+            ],
+            spacing=8,
+            horizontal_alignment=ft.CrossAxisAlignment.START,
+        ),
+    )
+
+    # =====================================
     # PAGE LAYOUT
     # =====================================
 
     page_container = ft.Container(
+        width=float("inf"),
         bgcolor=colors["BG"],
         expand=True,
         content=ft.Column(
@@ -474,35 +575,10 @@ def build():
                     color=colors["MUTED"],
                 ),
 
-                # SEARCH AND FILTER
-                ft.Container(
-                    padding=15,
-                    bgcolor=colors["CARD"],
-                    border=ft.Border.all(1, colors["BORDER"]),
-                    border_radius=12,
-                    content=ft.Column(
-                        controls=[
-                            search_field,
-                            ft.Row(
-                                controls=[
-                                    sport_dropdown,
-                                    ft.IconButton(
-                                        icon=ft.Icons.RESTART_ALT,
-                                        icon_color=colors["GREEN"],
-                                        tooltip="Reset filters",
-                                        on_click=reset_filters,
-                                    ),
-                                ],
-                                wrap=True,
-                            ),
-                        ],
-                        spacing=12,
-                    ),
-                ),
+                filters_container,
 
                 result_count,
 
-                # MAP
                 ft.Text(
                     "Explore on Map",
                     size=19,
@@ -512,40 +588,8 @@ def build():
 
                 map_container,
 
-                # SELECTED VENUE DETAILS
-                ft.Container(
-                    padding=18,
-                    bgcolor=colors["CARD"],
-                    border=ft.Border.all(1, colors["BORDER"]),
-                    border_radius=12,
-                    content=ft.Column(
-                        controls=[
-                            ft.Row(
-                                controls=[
-                                    ft.Icon(
-                                        ft.Icons.LOCATION_ON,
-                                        color=ft.Colors.RED,
-                                    ),
-                                    ft.Text(
-                                        "Venue Details",
-                                        size=17,
-                                        weight=ft.FontWeight.BOLD,
-                                        color=colors["WHITE"],
-                                    ),
-                                ],
-                            ),
-                            selected_name,
-                            selected_location,
-                            selected_sports,
-                            ft.Divider(color=colors["BORDER"]),
-                            selected_description,
-                            directions_button,
-                        ],
-                        spacing=8,
-                    ),
-                ),
+                details_container,
 
-                # AVAILABLE VENUES
                 ft.Text(
                     "Available Venues",
                     size=20,
@@ -565,6 +609,7 @@ def build():
             spacing=15,
             scroll=ft.ScrollMode.AUTO,
             expand=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )
 
