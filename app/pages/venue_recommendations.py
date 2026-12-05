@@ -1,7 +1,8 @@
-
 import flet as ft
 
 from app import theme
+from database import add_venue, get_or_create_sport
+from municipality_centers import pin_for
 
 
 def build():
@@ -253,12 +254,47 @@ def build():
                 other_sport_field.value.strip()
             )
 
-        # TEMPORARY SUBMISSION CONFIRMATION
+        user = (e.page.data or {}).get("user")
+
+        if not user:
+
+            status_message.value = "Please log in first."
+            status_message.color = ft.Colors.RED
+            e.page.update()
+            return
+
+        lat, lon = pin_for(municipality.value)
+
+        try:
+
+            sport_ids = [
+                get_or_create_sport(s) for s in submitted_sports
+            ]
+
+            add_venue(
+                name=venue_name.value.strip(),
+                added_by=user["user_id"],
+                sport_ids=sport_ids,
+                address=address.value.strip(),
+                municipality=municipality.value,
+                description=description.value.strip(),
+                latitude=lat,
+                longitude=lon,
+                status="approved",   # change to "pending" to require admin approval
+            )
+
+        except (ValueError, PermissionError) as err:
+
+            status_message.value = str(err)
+            status_message.color = ft.Colors.RED
+            e.page.update()
+            return
 
         status_message.value = (
-            f"Venue '{venue_name.value.strip()}' submitted successfully! "
-            "Database storage will be connected later."
+            f"Venue '{venue_name.value.strip()}' was added to Sports Venues!"
         )
+
+        status_message.color = colors["GREEN"]
 
         status_message.color = colors["GREEN"]
 

@@ -567,6 +567,8 @@ def main(page: ft.Page):
         current_user = None
         current_page = "Dashboard"
         app_started = False
+        
+        page.data = None
 
         page.theme_mode = ft.ThemeMode.DARK
         page.bgcolor = DARK_BG
@@ -610,6 +612,8 @@ def main(page: ft.Page):
 
         current_user = user
         current_page = "Profile"
+
+        page.data = {"user": user}    
 
         show_app()
 

@@ -1,8 +1,8 @@
-
 import flet as ft
 import flet_map as ftm
 
 from app import theme
+from database import list_venues
 
 
 def build():
@@ -12,7 +12,7 @@ def build():
     # SPORTS VENUE DATA
     # =====================================
 
-    venues = [
+    demo_venues = [
         {
             "name": "Metro Naga Sports Complex",
             "location": "Pacol, Naga City",
@@ -53,8 +53,51 @@ def build():
         },
     ]
 
-    categories = [
-        "All Sports",
+    # =====================================
+    # VENUES SAVED THROUGH THE FORM
+    # =====================================
+
+    DEFAULT_CENTER = (13.58, 123.28)
+
+    def load_saved_venues():
+        """Venues saved through the form, shaped like the demo venues above."""
+        saved = []
+
+        for row in list_venues():
+
+            lat, lon = row["latitude"], row["longitude"]
+
+            if lat is None or lon is None:
+                lat, lon = DEFAULT_CENTER
+
+            parts = [
+                p for p in (row["address"], row["municipality"]) if p
+            ]
+
+            saved.append({
+                "name": row["name"],
+                "location": ", ".join(parts) or "Camarines Sur",
+                "sports": [
+                    s.strip()
+                    for s in (row["sports"] or "").split(",")
+                    if s.strip()
+                ],
+                "description": (
+                    row["description"] or "No description provided."
+                ),
+                "latitude": lat,
+                "longitude": lon,
+            })
+
+        return saved
+
+    venues = demo_venues + load_saved_venues()
+
+    # =====================================
+    # SPORT FILTER CATEGORIES
+    # =====================================
+
+    base_categories = [
         "Basketball",
         "Volleyball",
         "Badminton",
@@ -63,6 +106,12 @@ def build():
         "Swimming",
         "Track and Field",
     ]
+
+    extra_categories = sorted(
+        {s for v in venues for s in v["sports"]} - set(base_categories)
+    )
+
+    categories = ["All Sports"] + base_categories + extra_categories
 
     selected_venue = None
 
@@ -600,8 +649,8 @@ def build():
                 venue_list,
 
                 ft.Text(
-                    "Venue listings and coordinates are preliminary demo data. "
-                    "Verify each facility before publishing.",
+                    "Some listings are sample data. "
+                    "Verify each facility before visiting.",
                     size=11,
                     color=colors["MUTED"],
                 ),

@@ -62,6 +62,12 @@ def init_db(seed_sports: bool = True) -> None:
         )
     with get_connection() as conn:
         conn.executescript(schema_file.read_text(encoding="utf-8"))
+
+        # older databases were created before venues had a description
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(venues)")]
+        if "description" not in cols:
+            conn.execute("ALTER TABLE venues ADD COLUMN description TEXT")
+
         if seed_sports:
             conn.executemany(
                 "INSERT OR IGNORE INTO sports (name) VALUES (?)",
@@ -275,15 +281,34 @@ def get_user_sports(user_id):
 # -----------------------------------------------------
 # Venues and recommendations
 # -----------------------------------------------------
+def get_or_create_sport(name) -> int:
+    """Return the sport_id for a name, creating the sport if it doesn't exist yet."""
+    name = " ".join(name.split())
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT sport_id FROM sports WHERE name = ? COLLATE NOCASE", (name,)
+        ).fetchone()
+        if row:
+            return row["sport_id"]
+        return conn.execute(
+            "INSERT INTO sports (name) VALUES (?)", (name,)
+        ).lastrowid
+
+
 def add_venue(name, added_by, sport_ids, address=None, municipality=None,
-              latitude=None, longitude=None, venue_type=None) -> int:
-    """Submit a venue (starts as 'pending' until an admin approves it)."""
+              latitude=None, longitude=None, venue_type=None,
+              description=None, status="pending") -> int:
+    """Submit a venue. status is 'pending' (needs admin approval) or 'approved'."""
     require_permission(added_by, "add_venue")
+    if status not in ("pending", "approved"):
+        raise ValueError("Invalid venue status.")
     with get_connection() as conn:
         cur = conn.execute(
             "INSERT INTO venues (name, address, municipality, latitude, longitude, "
-            "venue_type, added_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (name, address, municipality, latitude, longitude, venue_type, added_by),
+            "venue_type, description, status, added_by) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, address, municipality, latitude, longitude, venue_type,
+             description, status, added_by),
         )
         venue_id = cur.lastrowid
         conn.executemany(
@@ -531,7 +556,6 @@ def save_user_profile(user_id, full_name, municipality, bio, sports, skill_level
 
     finally:
         conn.close()
-
 
 
 def list_partner_profiles(current_user_id=None):
