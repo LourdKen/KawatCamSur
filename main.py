@@ -14,6 +14,7 @@ from app.pages import (
 )
 from database import init_db
 
+
 # ==================================================
 # APP CONFIGURATION
 # ==================================================
@@ -66,6 +67,7 @@ def main(page: ft.Page):
     current_page = "Dashboard"
     app_started = False
     animation_running = False
+    current_user = None
 
     # ----------------------------------------------
     # SUBTLE BACKGROUND LIGHTING
@@ -145,38 +147,22 @@ def main(page: ft.Page):
             while app_started:
 
                 if theme.current_theme == "dark":
-
-                    green_glow.offset = ft.Offset(
-                        0.25, 0.15
-                    )
-
-                    teal_glow.offset = ft.Offset(
-                        -0.25, -0.15
-                    )
-
+                    green_glow.offset = ft.Offset(0.25, 0.15)
+                    teal_glow.offset = ft.Offset(-0.25, -0.15)
                 else:
-
-                    green_glow.offset = ft.Offset(
-                        -0.35, -0.35
-                    )
-
-                    teal_glow.offset = ft.Offset(
-                        0.45, 0.35
-                    )
+                    green_glow.offset = ft.Offset(-0.35, -0.35)
+                    teal_glow.offset = ft.Offset(0.45, 0.35)
 
                 page.update()
 
                 await asyncio.sleep(9)
 
+                if not app_started:
+                    break
+
                 if theme.current_theme == "dark":
-
-                    green_glow.offset = ft.Offset(
-                        -0.35, -0.35
-                    )
-
-                    teal_glow.offset = ft.Offset(
-                        0.45, 0.35
-                    )
+                    green_glow.offset = ft.Offset(-0.35, -0.35)
+                    teal_glow.offset = ft.Offset(0.45, 0.35)
 
                 page.update()
 
@@ -280,6 +266,18 @@ def main(page: ft.Page):
             on_click=toggle_theme,
         )
 
+        if name == "Profile":
+
+            page_content = profile.build(
+                email=(current_user or {}).get("email", ""),
+                full_name=(current_user or {}).get("full_name", ""),
+                on_logout=show_login,
+                on_profile_saved=lambda: navigate("Dashboard"),
+            )
+
+        else:
+            page_content = PAGES[name]()
+
         return ft.Container(
             expand=True,
             bgcolor="#00000000",
@@ -292,9 +290,10 @@ def main(page: ft.Page):
                         ],
                         alignment=ft.MainAxisAlignment.END,
                     ),
+
                     ft.Container(
                         expand=True,
-                        content=PAGES[name](),
+                        content=page_content,
                     ),
                 ],
                 spacing=5,
@@ -334,6 +333,7 @@ def main(page: ft.Page):
                         ),
                         size=20,
                     ),
+
                     ft.Text(
                         name,
                         color=(
@@ -374,6 +374,7 @@ def main(page: ft.Page):
                                 weight=ft.FontWeight.BOLD,
                                 color=colors["GREEN"],
                             ),
+
                             ft.Text(
                                 "SPORTS COMMUNITY",
                                 size=9,
@@ -415,6 +416,7 @@ def main(page: ft.Page):
                             color=colors["GREEN"],
                             size=17,
                         ),
+
                         ft.Text(
                             "Camarines Sur, PH",
                             size=12,
@@ -461,6 +463,7 @@ def main(page: ft.Page):
                         ),
                         size=20,
                     ),
+
                     ft.Text(
                         name,
                         size=9,
@@ -570,6 +573,14 @@ def main(page: ft.Page):
 
     def show_login(e=None):
 
+        nonlocal current_user
+        nonlocal current_page
+        nonlocal app_started
+
+        current_user = None
+        current_page = "Dashboard"
+        app_started = False
+
         page.theme_mode = ft.ThemeMode.DARK
         page.bgcolor = DARK_BG
         page.padding = 0
@@ -579,7 +590,7 @@ def main(page: ft.Page):
         page.add(
             login.build(
                 on_signup=show_signup,
-                on_success=lambda user: show_app(),
+                on_success=handle_login_success,
             )
         )
 
@@ -600,6 +611,20 @@ def main(page: ft.Page):
         )
 
         page.update()
+
+    # ----------------------------------------------
+    # LOGIN SUCCESS
+    # ----------------------------------------------
+
+    def handle_login_success(user):
+
+        nonlocal current_user
+        nonlocal current_page
+
+        current_user = user
+        current_page = "Profile"
+
+        show_app()
 
     # ----------------------------------------------
     # OPEN MAIN APPLICATION
@@ -639,7 +664,6 @@ def main(page: ft.Page):
 
     page.on_resize = update_layout
 
-    # Keep the current startup behavior
     show_login()
 
 
@@ -647,7 +671,7 @@ def main(page: ft.Page):
 # RUN APPLICATION
 # ==================================================
 
-init_db()  # Initialize the database before running the app
+init_db()
 
 ft.run(
     main,

@@ -1,15 +1,335 @@
 
 import flet as ft
-
 from app import theme
 
 
-def build():
+def build(email="", full_name="", on_logout=None, on_profile_saved=None):
     colors = theme.get_colors()
 
-    return ft.Container(
-        bgcolor=colors["BG"],
+    profile_data = {
+        "name": full_name or "",
+        "email": email or "",
+        "location": "",
+        "skill": "",
+        "bio": "",
+        "sports": [],
+    }
+
+    selected_sports = []
+
+    # PROFILE FIELDS
+    name_field = ft.TextField(
+        label="Full Name",
+        value=profile_data["name"],
+        border_radius=10,
         expand=True,
+    )
+
+    email_field = ft.TextField(
+        label="Email Address",
+        value=profile_data["email"],
+        read_only=True,
+        border_radius=10,
+        expand=True,
+    )
+
+    location_field = ft.TextField(
+        label="Location",
+        hint_text="Enter your city, municipality, or barangay",
+        border_radius=10,
+        expand=True,
+    )
+
+    skill_field = ft.Dropdown(
+        label="Skill Level",
+        options=[
+            ft.dropdown.Option("Beginner"),
+            ft.dropdown.Option("Intermediate"),
+            ft.dropdown.Option("Advanced"),
+        ],
+        border_radius=10,
+        expand=True,
+    )
+
+    bio_field = ft.TextField(
+        label="About Me",
+        hint_text="Tell other users something about yourself...",
+        multiline=True,
+        min_lines=3,
+        max_lines=4,
+        border_radius=10,
+    )
+
+    # SPORTS PREFERENCES
+    sports_options = [
+        "Basketball",
+        "Volleyball",
+        "Badminton",
+        "Football",
+        "Swimming",
+        "Tennis",
+        "Running",
+        "Cycling",
+    ]
+
+    other_sport_field = ft.TextField(
+        label="Enter your preferred sport",
+        hint_text="Type a sport not listed above",
+        visible=False,
+        border_radius=10,
+    )
+
+    def update_sports(e):
+        if e.control.value:
+            if e.control.label not in selected_sports:
+                selected_sports.append(e.control.label)
+        else:
+            if e.control.label in selected_sports:
+                selected_sports.remove(e.control.label)
+
+        e.page.update()
+
+    sport_checkboxes = [
+        ft.Checkbox(
+            label=sport,
+            value=False,
+            on_change=update_sports,
+        )
+        for sport in sports_options
+    ]
+
+    def toggle_other_sport(e):
+        other_sport_field.visible = e.control.value
+        if not e.control.value:
+            other_sport_field.value = ""
+        e.page.update()
+
+    other_checkbox = ft.Checkbox(
+        label="Other",
+        value=False,
+        on_change=toggle_other_sport,
+    )
+
+    sports_grid = ft.ResponsiveRow(
+        controls=[
+            ft.Container(
+                content=checkbox,
+                col={"xs": 6, "sm": 4, "md": 3},
+            )
+            for checkbox in sport_checkboxes
+        ] + [
+            ft.Container(
+                content=other_checkbox,
+                col={"xs": 6, "sm": 4, "md": 3},
+            )
+        ],
+        spacing=5,
+        run_spacing=5,
+    )
+
+    status_message = ft.Text(
+        "",
+        color=colors["GREEN"],
+        size=13,
+    )
+
+    profile_name = ft.Text(
+        profile_data["name"] or "Your Name",
+        size=23,
+        weight=ft.FontWeight.BOLD,
+        color=colors["WHITE"],
+    )
+
+    profile_email = ft.Text(
+        profile_data["email"],
+        size=13,
+        color=colors["MUTED"],
+    )
+
+    # LOGOUT CONFIRMATION
+    def close_logout_dialog(e):
+        e.page.pop_dialog()
+
+    def confirm_logout(e):
+        e.page.pop_dialog()
+        if on_logout:
+            on_logout()
+
+    logout_dialog = ft.AlertDialog(
+        modal=True,
+        title=ft.Text(
+            "Log Out?",
+            color=colors["WHITE"],
+            weight=ft.FontWeight.BOLD,
+        ),
+        content=ft.Text(
+            "Are you sure you want to log out?",
+            color=colors["MUTED"],
+        ),
+        actions=[
+            ft.TextButton(
+                "No",
+                on_click=close_logout_dialog,
+            ),
+            ft.TextButton(
+                "Yes",
+                on_click=confirm_logout,
+            ),
+        ],
+        actions_alignment=ft.MainAxisAlignment.CENTER,
+        bgcolor=colors["CARD"],
+    )
+
+    def open_logout_dialog(e):
+        e.page.show_dialog(logout_dialog)
+
+    # SAVE PROFILE FORM
+    def save_profile(e):
+        new_name = (name_field.value or "").strip()
+        new_location = (location_field.value or "").strip()
+        new_skill = skill_field.value
+        new_bio = (bio_field.value or "").strip()
+
+        if not new_name:
+            status_message.value = "Please enter your full name."
+            status_message.color = ft.Colors.RED
+            e.page.update()
+            return
+
+        if not new_location:
+            status_message.value = "Please enter your location."
+            status_message.color = ft.Colors.RED
+            e.page.update()
+            return
+
+        if not new_skill:
+            status_message.value = "Please select your skill level."
+            status_message.color = ft.Colors.RED
+            e.page.update()
+            return
+
+        final_sports = selected_sports.copy()
+
+        if other_checkbox.value:
+            custom_sport = (other_sport_field.value or "").strip()
+
+            if not custom_sport:
+                status_message.value = "Please enter your preferred sport."
+                status_message.color = ft.Colors.RED
+                e.page.update()
+                return
+
+            final_sports.append(custom_sport)
+
+        profile_data["name"] = new_name
+        profile_data["location"] = new_location
+        profile_data["skill"] = new_skill
+        profile_data["bio"] = new_bio
+        profile_data["sports"] = final_sports
+
+        profile_name.value = new_name
+        profile_email.value = profile_data["email"]
+
+        status_message.value = "Profile completed! Database saving is not connected yet."
+        status_message.color = colors["GREEN"]
+
+        e.page.update()
+
+        if on_profile_saved:
+            on_profile_saved()
+
+    # PROFILE CARD
+    profile_card = ft.Container(
+        width=680,
+        padding=25,
+        border_radius=18,
+        bgcolor=colors["CARD"],
+        border=ft.Border.all(1, colors["BORDER"]),
+        content=ft.Column(
+            controls=[
+                ft.Row(
+                    controls=[
+                        ft.Icon(
+                            ft.Icons.ACCOUNT_CIRCLE,
+                            size=48,
+                            color=colors["GREEN"],
+                        ),
+                        ft.Column(
+                            controls=[
+                                profile_name,
+                                profile_email,
+                            ],
+                            spacing=3,
+                            expand=True,
+                        ),
+                    ],
+                    spacing=15,
+                ),
+
+                ft.Divider(color=colors["BORDER"]),
+
+                ft.Text(
+                    "Personal Information",
+                    size=18,
+                    weight=ft.FontWeight.BOLD,
+                    color=colors["WHITE"],
+                ),
+
+                name_field,
+                email_field,
+                location_field,
+                skill_field,
+                bio_field,
+
+                ft.Divider(color=colors["BORDER"]),
+
+                ft.Text(
+                    "Sports Preferences",
+                    size=18,
+                    weight=ft.FontWeight.BOLD,
+                    color=colors["WHITE"],
+                ),
+
+                ft.Text(
+                    "Select the sports you are interested in.",
+                    size=13,
+                    color=colors["MUTED"],
+                ),
+
+                sports_grid,
+                other_sport_field,
+
+                status_message,
+
+                ft.Button(
+                    "Save Profile",
+                    icon=ft.Icons.SAVE,
+                    on_click=save_profile,
+                    bgcolor=colors["GREEN"],
+                    color="#0B1120",
+                    width=200,
+                ),
+
+                ft.Divider(color=colors["BORDER"]),
+
+                ft.Button(
+                    "Log Out",
+                    icon=ft.Icons.LOGOUT,
+                    on_click=open_logout_dialog,
+                    bgcolor=colors["CARD"],
+                    color=ft.Colors.RED,
+                    width=200,
+                ),
+            ],
+            spacing=15,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    return ft.Container(
+        expand=True,
+        bgcolor=colors["BG"],
+        padding=20,
         content=ft.Column(
             controls=[
                 ft.Text(
@@ -18,23 +338,24 @@ def build():
                     weight=ft.FontWeight.BOLD,
                     color=colors["WHITE"],
                 ),
-
                 ft.Text(
-                    "Manage your sports preferences and information.",
+                    "Complete your profile to introduce yourself to the sports community.",
+                    size=13,
                     color=colors["MUTED"],
+                    text_align=ft.TextAlign.CENTER,
                 ),
-
-                ft.Container(
-                    content=ft.Text(
-                        "User profile information will appear here.",
-                        color=colors["GREEN"],
-                    ),
-                    bgcolor=colors["CARD"],
-                    padding=20,
-                    border_radius=12,
+                ft.Row(
+                    expand=True,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                    scroll=ft.ScrollMode.AUTO,
+                    controls=[
+                        profile_card,
+                    ],
                 ),
             ],
-            spacing=15,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=12,
             scroll=ft.ScrollMode.AUTO,
         ),
     )
