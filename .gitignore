@@ -1,17 +1,5 @@
-# Python virtual environment
 .venv/
-venv/
-
-# Python cache
 __pycache__/
-*.py[cod]
-
-# Environment variables
-.env
-.env.*
-!.env.example
-
-# Generated database files
+*.pyc
 *.db
-*.sqlite
-*.sqlite3kawatcamsur.db
+check_db.py

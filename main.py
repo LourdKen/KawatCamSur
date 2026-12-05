@@ -12,7 +12,7 @@ from app.pages import (
     login,
     signup,
 )
-
+from database import init_db
 
 # ==================================================
 # APP CONFIGURATION
@@ -578,7 +578,8 @@ def main(page: ft.Page):
 
         page.add(
             login.build(
-                on_signup=show_signup
+                on_signup=show_signup,
+                on_success=lambda user: show_app(),
             )
         )
 
@@ -639,12 +640,14 @@ def main(page: ft.Page):
     page.on_resize = update_layout
 
     # Keep the current startup behavior
-    show_app()
+    show_login()
 
 
 # ==================================================
 # RUN APPLICATION
 # ==================================================
+
+init_db()  # Initialize the database before running the app
 
 ft.run(
     main,
