@@ -442,6 +442,131 @@ def respond_to_join(response_id, accept: bool, owner_id) -> None:
             )
 
 
+def save_user_profile(user_id, full_name, municipality, bio, sports, skill_level):
+    """
+    Save a user's profile information and selected sports.
+    The selected skill level will apply to all selected sports.
+    """
+
+    if not user_id:
+        raise ValueError("A valid user ID is required.")
+
+    if not full_name or not full_name.strip():
+        raise ValueError("Full name is required.")
+
+    skill_level = (skill_level or "").strip().lower()
+
+    allowed_skills = ("beginner", "intermediate", "advanced")
+
+    if skill_level not in allowed_skills:
+        raise ValueError("Invalid skill level.")
+
+    # Remove empty and duplicate sport names.
+    cleaned_sports = []
+    for sport in sports or []:
+        sport_name = str(sport).strip()
+
+        if sport_name and sport_name.lower() not in [
+            s.lower() for s in cleaned_sports
+        ]:
+            cleaned_sports.append(sport_name)
+
+    conn = get_connection()
+
+    try:
+        # Update the user's basic profile information.
+        cursor = conn.execute(
+            """
+            UPDATE users
+            SET full_name = ?,
+                municipality = ?,
+                bio = ?
+            WHERE user_id = ?
+            """,
+            (
+                full_name.strip(),
+                municipality.strip() if municipality else None,
+                bio.strip() if bio else None,
+                user_id,
+            ),
+        )
+
+        if cursor.rowcount == 0:
+            raise ValueError("User account was not found.")
+
+        # Replace the user's previous sport preferences.
+        conn.execute(
+            "DELETE FROM sports_preferences WHERE user_id = ?",
+            (user_id,),
+        )
+
+        # Save the newly selected sports.
+        for sport_name in cleaned_sports:
+            conn.execute(
+                "INSERT OR IGNORE INTO sports (name) VALUES (?)",
+                (sport_name,),
+            )
+
+            sport = conn.execute(
+                "SELECT sport_id FROM sports WHERE name = ?",
+                (sport_name,),
+            ).fetchone()
+
+            if sport:
+                conn.execute(
+                    """
+                    INSERT INTO sports_preferences
+                    (user_id, sport_id, skill_level)
+                    VALUES (?, ?, ?)
+                    """,
+                    (user_id, sport["sport_id"], skill_level),
+                )
+
+        conn.commit()
+        return True
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
+
+
+def list_partner_profiles(current_user_id=None):
+    """
+    Retrieve all registered users and their selected sports.
+    Includes the currently logged-in user.
+    """
+
+    conn = get_connection()
+
+    try:
+        query = """
+            SELECT
+                users.user_id,
+                users.full_name AS name,
+                users.municipality AS location,
+                users.bio,
+                sports.name AS sport,
+                sports_preferences.skill_level AS skill
+            FROM users
+            LEFT JOIN sports_preferences
+                ON users.user_id = sports_preferences.user_id
+            LEFT JOIN sports
+                ON sports_preferences.sport_id = sports.sport_id
+            ORDER BY users.full_name, sports.name
+        """
+
+        rows = conn.execute(query).fetchall()
+
+        return [dict(row) for row in rows]
+
+    finally:
+        conn.close()
+
+
 # -----------------------------------------------------
 # Dashboard
 # -----------------------------------------------------

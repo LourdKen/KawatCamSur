@@ -209,6 +209,7 @@ def main(page: ft.Page):
     # PAGE HEADER AND CONTENT
     # ----------------------------------------------
 
+    
     def build_page_content(name):
 
         colors = theme.get_colors()
@@ -218,10 +219,17 @@ def main(page: ft.Page):
         if name == "Profile":
 
             page_content = profile.build(
+                user_id=(current_user or {}).get("user_id"),
                 email=(current_user or {}).get("email", ""),
                 full_name=(current_user or {}).get("full_name", ""),
                 on_logout=show_login,
-                on_profile_saved=lambda: navigate("Dashboard"),
+                on_profile_saved=lambda: navigate("Find Partners"),
+            )
+
+        elif name == "Find Partners":
+
+            page_content = partner_finder.build(
+                current_user_id=(current_user or {}).get("user_id")
             )
 
         else:
@@ -252,6 +260,7 @@ def main(page: ft.Page):
                 expand=True,
             ),
         )
+
 
     # ----------------------------------------------
     # DESKTOP SIDEBAR

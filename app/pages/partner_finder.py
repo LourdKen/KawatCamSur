@@ -1,6 +1,7 @@
 
 import flet as ft
 from app import theme
+from database import list_partner_profiles
 
 
 # =====================================
@@ -11,11 +12,6 @@ PLAYERS = [
     {"name": "Alex Reyes", "sport": "Basketball", "skill": "Intermediate", "location": "Naga City"},
     {"name": "Jordan Santos", "sport": "Volleyball", "skill": "Beginner", "location": "Pili"},
     {"name": "Chris Mendoza", "sport": "Badminton", "skill": "Advanced", "location": "Iriga City"},
-    {"name": "Sam Garcia", "sport": "Football", "skill": "Intermediate", "location": "Naga City"},
-    {"name": "Taylor Cruz", "sport": "Basketball", "skill": "Beginner", "location": "Pili"},
-    {"name": "Morgan Flores", "sport": "Swimming", "skill": "Advanced", "location": "Iriga City"},
-    {"name": "Jamie Lopez", "sport": "Volleyball", "skill": "Intermediate", "location": "Naga City"},
-    {"name": "Riley Torres", "sport": "Badminton", "skill": "Beginner", "location": "Pili"},
 ]
 
 
@@ -61,9 +57,79 @@ SPORTS = [
 # FIND PARTNERS PAGE
 # =====================================
 
-def build():
+def build(current_user_id=None):
 
     colors = theme.get_colors()
+
+    # ---------------------------------
+    # LOAD REGISTERED PLAYERS
+    # ---------------------------------
+
+    registered_players = []
+    database_error = False
+
+    try:
+        profile_rows = list_partner_profiles(current_user_id)
+
+        # Group sports belonging to the same user.
+        grouped_players = {}
+
+        for row in profile_rows:
+
+            player_id = row["user_id"]
+
+            if player_id not in grouped_players:
+                grouped_players[player_id] = {
+                    "name": row["name"],
+                    "location": row["location"] or "Location not provided",
+                    "bio": row["bio"] or "",
+                    "sports": [],
+                    "skills": [],
+                }
+
+            if row["sport"]:
+                grouped_players[player_id]["sports"].append(
+                    row["sport"]
+                )
+
+            if row["skill"]:
+                skill = row["skill"].capitalize()
+
+                if skill not in grouped_players[player_id]["skills"]:
+                    grouped_players[player_id]["skills"].append(skill)
+
+        # Convert grouped records into player cards.
+        for player in grouped_players.values():
+
+            if not player["sports"]:
+                continue
+
+            registered_players.append({
+                "name": player["name"],
+                "sport": ", ".join(player["sports"]),
+                "sports": player["sports"],
+                "skill": ", ".join(player["skills"]) or "Not specified",
+                "location": player["location"],
+                "bio": player["bio"],
+                "registered": True,
+            })
+
+    except Exception as error:
+        print("Unable to load registered players:", error)
+        database_error = True
+
+    # Combine database players with the existing samples.
+    players = []
+
+    for player in PLAYERS:
+        players.append({
+            **player,
+            "sports": [player["sport"]],
+            "bio": "",
+            "registered": False,
+        })
+
+    players.extend(registered_players)
 
     # ---------------------------------
     # SEARCH
@@ -103,6 +169,13 @@ def build():
         color=colors["GREEN"],
         size=13,
     )
+
+    if database_error:
+        status_text.value = (
+            "Registered players could not be loaded. "
+            "Showing sample players only."
+        )
+        status_text.color = ft.Colors.RED
 
     # ---------------------------------
     # SPORT DROPDOWN
@@ -333,9 +406,14 @@ def build():
 
         matches = []
 
-        for player in PLAYERS:
+        for player in players:
 
             player_sport = player["sport"].lower()
+
+            player_sports = [
+                sport.lower()
+                for sport in player["sports"]
+            ]
 
             search_match = (
                 search in player["name"].lower()
@@ -349,12 +427,12 @@ def build():
             elif selected_sport == "Other":
                 sport_match = (
                     bool(custom_sport)
-                    and player_sport == custom_sport
+                    and custom_sport in player_sports
                 )
 
             else:
                 sport_match = (
-                    player_sport == selected_sport.lower()
+                    selected_sport.lower() in player_sports
                 )
 
             location_match = (
@@ -363,9 +441,14 @@ def build():
                 == selected_location.lower()
             )
 
+            player_skills = [
+                skill.strip()
+                for skill in player["skill"].split(",")
+            ]
+
             skill_match = (
                 selected_skill == "All Levels"
-                or player["skill"] == selected_skill
+                or selected_skill in player_skills
             )
 
             if (

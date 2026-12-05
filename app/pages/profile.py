@@ -1,10 +1,21 @@
 
 import flet as ft
 from app import theme
+from database import get_user, get_user_sports, save_user_profile
 
 
-def build(email="", full_name="", on_logout=None, on_profile_saved=None):
+def build(
+    user_id=None,
+    email="",
+    full_name="",
+    on_logout=None,
+    on_profile_saved=None,
+):
     colors = theme.get_colors()
+
+    # =====================================
+    # LOAD SAVED PROFILE
+    # =====================================
 
     profile_data = {
         "name": full_name or "",
@@ -15,9 +26,39 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         "sports": [],
     }
 
-    selected_sports = []
+    load_error = None
+    saved_sports = []
 
+    if user_id:
+        try:
+            user = get_user(user_id)
+
+            if user:
+                profile_data["name"] = user.get("full_name") or ""
+                profile_data["email"] = user.get("email") or ""
+                profile_data["location"] = user.get("municipality") or ""
+                profile_data["bio"] = user.get("bio") or ""
+
+            saved_sports = get_user_sports(user_id)
+
+            profile_data["sports"] = [
+                sport["name"] for sport in saved_sports
+            ]
+
+            if saved_sports:
+                profile_data["skill"] = (
+                    saved_sports[0]["skill_level"].capitalize()
+                )
+
+        except Exception as error:
+            load_error = str(error)
+
+    selected_sports = profile_data["sports"].copy()
+
+    # =====================================
     # PROFILE FIELDS
+    # =====================================
+
     name_field = ft.TextField(
         label="Full Name",
         value=profile_data["name"],
@@ -36,12 +77,14 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
     location_field = ft.TextField(
         label="Location",
         hint_text="Enter your city, municipality, or barangay",
+        value=profile_data["location"],
         border_radius=10,
         expand=True,
     )
 
     skill_field = ft.Dropdown(
         label="Skill Level",
+        value=profile_data["skill"] or None,
         options=[
             ft.dropdown.Option("Beginner"),
             ft.dropdown.Option("Intermediate"),
@@ -54,6 +97,7 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
     bio_field = ft.TextField(
         label="About Me",
         hint_text="Tell other users something about yourself...",
+        value=profile_data["bio"],
         multiline=True,
         min_lines=3,
         max_lines=4,
@@ -61,7 +105,10 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         expand=True,
     )
 
+    # =====================================
     # SPORTS PREFERENCES
+    # =====================================
+
     sports_options = [
         "Basketball",
         "Volleyball",
@@ -72,6 +119,17 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         "Running",
         "Cycling",
     ]
+
+    # Include previously saved sports that are not
+    # part of the original checkbox list.
+    additional_sports = [
+        sport for sport in selected_sports
+        if sport.lower() not in [
+            item.lower() for item in sports_options
+        ]
+    ]
+
+    all_sports_options = sports_options + additional_sports
 
     other_sport_field = ft.TextField(
         label="Enter your preferred sport",
@@ -96,10 +154,10 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
     sport_checkboxes = [
         ft.Checkbox(
             label=sport,
-            value=False,
+            value=sport in selected_sports,
             on_change=update_sports,
         )
-        for sport in sports_options
+        for sport in all_sports_options
     ]
 
     def toggle_other_sport(e):
@@ -140,6 +198,13 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         text_align=ft.TextAlign.CENTER,
     )
 
+    if load_error:
+        status_message.value = (
+            "Unable to load your saved profile. "
+            "Please try reopening this page."
+        )
+        status_message.color = ft.Colors.RED
+
     profile_name = ft.Text(
         profile_data["name"] or "Your Name",
         size=23,
@@ -153,7 +218,10 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         color=colors["MUTED"],
     )
 
+    # =====================================
     # LOGOUT CONFIRMATION
+    # =====================================
+
     def close_logout_dialog(e):
         e.page.pop_dialog()
 
@@ -191,8 +259,19 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
     def open_logout_dialog(e):
         e.page.show_dialog(logout_dialog)
 
+    # =====================================
     # SAVE PROFILE FORM
+    # =====================================
+
     def save_profile(e):
+        if not user_id:
+            status_message.value = (
+                "Unable to save profile: User ID is missing."
+            )
+            status_message.color = ft.Colors.RED
+            e.page.update()
+            return
+
         new_name = (name_field.value or "").strip()
         new_location = (location_field.value or "").strip()
         new_skill = skill_field.value
@@ -222,33 +301,69 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
             custom_sport = (other_sport_field.value or "").strip()
 
             if not custom_sport:
-                status_message.value = "Please enter your preferred sport."
+                status_message.value = (
+                    "Please enter your preferred sport."
+                )
                 status_message.color = ft.Colors.RED
                 e.page.update()
                 return
 
-            final_sports.append(custom_sport)
+            if custom_sport.lower() not in [
+                sport.lower() for sport in final_sports
+            ]:
+                final_sports.append(custom_sport)
 
-        profile_data["name"] = new_name
-        profile_data["location"] = new_location
-        profile_data["skill"] = new_skill
-        profile_data["bio"] = new_bio
-        profile_data["sports"] = final_sports
+        if not final_sports:
+            status_message.value = (
+                "Please select at least one sport."
+            )
+            status_message.color = ft.Colors.RED
+            e.page.update()
+            return
 
-        profile_name.value = new_name
-        profile_email.value = profile_data["email"]
+        try:
+            save_user_profile(
+                user_id=user_id,
+                full_name=new_name,
+                municipality=new_location,
+                bio=new_bio,
+                sports=final_sports,
+                skill_level=new_skill,
+            )
 
-        status_message.value = (
-            "Profile completed! Database saving is not connected yet."
-        )
-        status_message.color = colors["GREEN"]
+            # Update local profile information after successful saving.
+            profile_data["name"] = new_name
+            profile_data["location"] = new_location
+            profile_data["skill"] = new_skill
+            profile_data["bio"] = new_bio
+            profile_data["sports"] = final_sports
 
-        e.page.update()
+            profile_name.value = new_name
+            profile_email.value = profile_data["email"]
 
-        if on_profile_saved:
-            on_profile_saved()
+            status_message.value = (
+                "Profile successfully saved!"
+            )
+            status_message.color = colors["GREEN"]
 
+            e.page.update()
+
+            if on_profile_saved:
+                on_profile_saved()
+
+        except Exception as error:
+            print("Profile saving error:", error)
+
+            status_message.value = (
+                "Unable to save profile. Please try again."
+            )
+            status_message.color = ft.Colors.RED
+            e.page.update()
+
+    # =====================================
     # PROFILE CARD
+    # =====================================
+
     profile_card = ft.Container(
         width=float("inf"),
         padding=ft.Padding(
@@ -353,7 +468,10 @@ def build(email="", full_name="", on_logout=None, on_profile_saved=None):
         ),
     )
 
+    # =====================================
     # RESPONSIVE PAGE
+    # =====================================
+
     return ft.Container(
         expand=True,
         width=float("inf"),
