@@ -5,6 +5,7 @@ from database import get_user, get_user_sports, save_user_profile
 
 def build(
     user_id=None,
+    acting_user_id=None,
     email="",
     full_name="",
     on_logout=None,
@@ -323,6 +324,7 @@ def build(
         try:
             save_user_profile(
                 user_id=user_id,
+                acting_user_id=acting_user_id,
                 full_name=new_name,
                 municipality=new_location,
                 bio=new_bio,

@@ -1,7 +1,8 @@
 import flet as ft
 
 from app import theme
-from database import add_venue, get_or_create_sport
+from database import get_or_create_sport
+from app.repositories.venue_repository import submit_venue
 from municipality_centers import pin_for
 
 
@@ -271,7 +272,7 @@ def build():
                 get_or_create_sport(s) for s in submitted_sports
             ]
 
-            add_venue(
+            submit_venue(
                 name=venue_name.value.strip(),
                 added_by=user["user_id"],
                 sport_ids=sport_ids,
@@ -280,7 +281,6 @@ def build():
                 description=description.value.strip(),
                 latitude=lat,
                 longitude=lon,
-                status="approved",   # change to "pending" to require admin approval
             )
 
         except (ValueError, PermissionError) as err:

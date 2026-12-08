@@ -1,6 +1,10 @@
-import flet as ft
+﻿import flet as ft
 
 from app import theme
+from app.auth import (
+    current_user_has_permission,
+    require_current_permission,
+)
 from app.pages import (
     dashboard,
     partner_finder,
@@ -38,6 +42,15 @@ PAGES = {
     "Sports Venues": venues.build,
     "Recommendations": venue_recommendations.build,
     "Profile": profile.build,
+}
+
+
+PAGE_PERMISSIONS = {
+    "Dashboard": "view_dashboard",
+    "Find Partners": "find_partners",
+    "Sports Venues": "view_venues",
+    "Recommendations": "submit_venue",
+    "Profile": "manage_own_profile",
 }
 
 PAGE_ICONS = {
@@ -295,12 +308,13 @@ def main(page: ft.Page):
         if name == "Profile":
 
             page_content = profile.build(
-                user_id=(current_user or {}).get("user_id"),
-                email=(current_user or {}).get("email", ""),
-                full_name=(current_user or {}).get("full_name", ""),
-                on_logout=show_login,
-                on_profile_saved=lambda: navigate("Find Partners"),
-            )
+    		user_id=(current_user or {}).get("user_id"),
+    		acting_user_id=(current_user or {}).get("user_id"),
+    		email=(current_user or {}).get("email", ""),
+    		full_name=(current_user or {}).get("full_name", ""),
+    		on_logout=show_login,
+    		on_profile_saved=lambda: navigate("Find Partners"),
+	)
 
         elif name == "Find Partners":
 
@@ -423,6 +437,7 @@ def main(page: ft.Page):
                 *[
                     make_sidebar_item(name)
                     for name in PAGES
+                    if current_user_has_permission(page, PAGE_PERMISSIONS[name])
                 ],
 
                 ft.Container(expand=True),
@@ -521,6 +536,7 @@ def main(page: ft.Page):
             controls=[
                 make_mobile_item(name)
                 for name in PAGES
+                if current_user_has_permission(page, PAGE_PERMISSIONS[name])
             ],
             spacing=2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -556,6 +572,13 @@ def main(page: ft.Page):
         nonlocal current_page
 
         if name not in PAGES:
+            return
+
+        permission = PAGE_PERMISSIONS.get(name)
+
+        try:
+            require_current_permission(page, permission)
+        except PermissionError:
             return
 
         current_page = name
@@ -727,3 +750,10 @@ ft.run(
     main,
     assets_dir="assets",
 )
+
+
+
+
+
+
+
