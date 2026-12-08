@@ -1,3 +1,4 @@
+
 import flet as ft
 import flet_map as ftm
 
@@ -60,12 +61,11 @@ def build():
     DEFAULT_CENTER = (13.58, 123.28)
 
     def load_saved_venues():
-        """Venues saved through the form, shaped like the demo venues above."""
         saved = []
 
         for row in list_venues():
-
-            lat, lon = row["latitude"], row["longitude"]
+            lat = row["latitude"]
+            lon = row["longitude"]
 
             if lat is None or lon is None:
                 lat, lon = DEFAULT_CENTER
@@ -108,7 +108,8 @@ def build():
     ]
 
     extra_categories = sorted(
-        {s for v in venues for s in v["sports"]} - set(base_categories)
+        {s for v in venues for s in v["sports"]}
+        - set(base_categories)
     )
 
     categories = ["All Sports"] + base_categories + extra_categories
@@ -247,14 +248,12 @@ def build():
     # =====================================
 
     def get_filtered_venues():
-
         query = (search_field.value or "").strip().lower()
         selected_sport = sport_dropdown.value or "All Sports"
 
         results = []
 
         for venue in venues:
-
             searchable_text = (
                 venue["name"] + " "
                 + venue["location"] + " "
@@ -278,7 +277,6 @@ def build():
     # =====================================
 
     async def select_venue(e, venue):
-
         nonlocal selected_venue
 
         selected_venue = venue
@@ -292,20 +290,22 @@ def build():
 
         selected_description.value = venue["description"]
 
-        directions_url = (
+        # Set the Google Maps destination for this venue.
+        directions_button.url = (
             "https://www.google.com/maps/dir/?api=1"
             f"&destination={venue['latitude']},{venue['longitude']}"
         )
 
         directions_button.disabled = False
-        directions_button.action = ft.OpenUrl(
-            directions_url,
-            target=ft.UrlTarget.BLANK,
-        )
 
         marker_layer.markers = create_markers(
             get_filtered_venues()
         )
+
+        venue_list.controls = [
+            create_venue_card(v)
+            for v in get_filtered_venues()
+        ]
 
         await sports_map.center_on(
             point=ftm.MapLatitudeLongitude(
@@ -315,11 +315,6 @@ def build():
             zoom=14,
         )
 
-        venue_list.controls = [
-            create_venue_card(v)
-            for v in get_filtered_venues()
-        ]
-
         e.page.update()
 
     # =====================================
@@ -327,7 +322,6 @@ def build():
     # =====================================
 
     def marker_click_handler(venue):
-
         async def handle_click(e):
             await select_venue(e, venue)
 
@@ -338,11 +332,9 @@ def build():
     # =====================================
 
     def create_markers(filtered_venues):
-
         markers = []
 
         for venue in filtered_venues:
-
             is_selected = (
                 selected_venue is not None
                 and selected_venue["name"] == venue["name"]
@@ -373,7 +365,6 @@ def build():
     # =====================================
 
     def create_venue_card(venue):
-
         is_selected = (
             selected_venue is not None
             and selected_venue["name"] == venue["name"]
@@ -411,7 +402,6 @@ def build():
                             size=23,
                         ),
                     ),
-
                     ft.Column(
                         controls=[
                             ft.Text(
@@ -422,13 +412,11 @@ def build():
                                 max_lines=2,
                                 overflow=ft.TextOverflow.ELLIPSIS,
                             ),
-
                             ft.Text(
                                 venue["location"],
                                 size=12,
                                 color=colors["MUTED"],
                             ),
-
                             ft.Text(
                                 ", ".join(venue["sports"]),
                                 size=11,
@@ -438,7 +426,6 @@ def build():
                         spacing=4,
                         expand=True,
                     ),
-
                     ft.Icon(
                         ft.Icons.CHEVRON_RIGHT,
                         color=colors["MUTED"],
@@ -454,7 +441,6 @@ def build():
     # =====================================
 
     def update_results(e=None):
-
         nonlocal selected_venue
 
         filtered_venues = get_filtered_venues()
@@ -463,7 +449,6 @@ def build():
             selected_venue is not None
             and selected_venue not in filtered_venues
         ):
-
             selected_venue = None
 
             selected_name.value = "No venue selected"
@@ -476,7 +461,7 @@ def build():
             selected_description.value = ""
 
             directions_button.disabled = True
-            directions_button.action = None
+            directions_button.url = None
 
         marker_layer.markers = create_markers(filtered_venues)
 
@@ -486,7 +471,6 @@ def build():
         ]
 
         if not filtered_venues:
-
             venue_list.controls.append(
                 ft.Container(
                     width=float("inf"),
@@ -513,7 +497,6 @@ def build():
     # =====================================
 
     def reset_filters(e):
-
         search_field.value = ""
         sport_dropdown.value = "All Sports"
 
@@ -535,11 +518,9 @@ def build():
         content=ft.Column(
             controls=[
                 search_field,
-
                 ft.Row(
                     controls=[
                         sport_dropdown,
-
                         ft.IconButton(
                             icon=ft.Icons.RESTART_ALT,
                             icon_color=colors["GREEN"],
@@ -573,7 +554,6 @@ def build():
                             ft.Icons.LOCATION_ON,
                             color=ft.Colors.RED,
                         ),
-
                         ft.Text(
                             "Venue Details",
                             size=17,
@@ -583,17 +563,11 @@ def build():
                     ],
                     spacing=8,
                 ),
-
                 selected_name,
                 selected_location,
                 selected_sports,
-
-                ft.Divider(
-                    color=colors["BORDER"],
-                ),
-
+                ft.Divider(color=colors["BORDER"]),
                 selected_description,
-
                 directions_button,
             ],
             spacing=8,
@@ -617,37 +591,28 @@ def build():
                     weight=ft.FontWeight.BOLD,
                     color=colors["WHITE"],
                 ),
-
                 ft.Text(
                     "Discover sports facilities around Camarines Sur.",
                     size=14,
                     color=colors["MUTED"],
                 ),
-
                 filters_container,
-
                 result_count,
-
                 ft.Text(
                     "Explore on Map",
                     size=19,
                     weight=ft.FontWeight.BOLD,
                     color=colors["WHITE"],
                 ),
-
                 map_container,
-
                 details_container,
-
                 ft.Text(
                     "Available Venues",
                     size=20,
                     weight=ft.FontWeight.BOLD,
                     color=colors["WHITE"],
                 ),
-
                 venue_list,
-
                 ft.Text(
                     "Some listings are sample data. "
                     "Verify each facility before visiting.",
