@@ -28,18 +28,6 @@ DEFAULT_SPORTS = [
 
 PBKDF2_ITERATIONS = 200_000
 
-# Role-based access control: which actions each role may do.
-# New signups always get the 'user' role.
-ROLE_PERMISSIONS = {
-    "user": {
-        "add_venue", "add_review", "create_post", "join_post",
-    },
-    "admin": {
-        "add_venue", "add_review", "create_post", "join_post",
-        "approve_venue", "manage_users", "view_audit_log",
-    },
-}
-
 
 # -----------------------------------------------------
 # Connection and setup
@@ -67,6 +55,11 @@ def init_db(seed_sports: bool = True) -> None:
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(venues)")]
         if "description" not in cols:
             conn.execute("ALTER TABLE venues ADD COLUMN description TEXT")
+
+        # older databases were created before users had a last-login date
+        user_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
+        if "last_login_at" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN last_login_at TEXT")
 
         if seed_sports:
             conn.executemany(
@@ -110,76 +103,11 @@ def log_event(action, user_id=None, entity_type=None, entity_id=None, details=No
 
 
 # -----------------------------------------------------
-# Role-based access control (RBAC)
+# Admin reports
+# The caller must check the viewer's permission before using these.
 # -----------------------------------------------------
-def get_role(user_id):
-    """Role of a user, read from the database (so a page cannot fake it)."""
-    with get_connection() as conn:
-        row = conn.execute(
-            "SELECT role FROM users WHERE user_id = ?", (user_id,)
-        ).fetchone()
-    return row["role"] if row else None
-
-
-def has_permission(user_id, permission) -> bool:
-    return permission in ROLE_PERMISSIONS.get(get_role(user_id), set())
-
-
-def require_permission(user_id, permission) -> None:
-    """Raise PermissionError (and log it) if the user may not do this."""
-    role = get_role(user_id)
-    if permission not in ROLE_PERMISSIONS.get(role, set()):
-        # an unknown user id cannot be stored as a foreign key, so log it as NULL
-        log_event(
-            "permission_denied",
-            user_id if role else None,
-            details=permission if role else f"{permission} (unknown user id {user_id})",
-        )
-        raise PermissionError("You don't have permission to do that.")
-
-
-def make_first_admin(email) -> None:
-    """One-time setup. Works only while there is no admin yet."""
-    with get_connection() as conn:
-        if conn.execute("SELECT 1 FROM users WHERE role = 'admin'").fetchone():
-            raise ValueError("An admin already exists.")
-        cur = conn.execute(
-            "UPDATE users SET role = 'admin' WHERE email = ?", (email.strip().lower(),)
-        )
-        if cur.rowcount == 0:
-            raise ValueError("No user with that email. Sign up first.")
-        user_id = conn.execute(
-            "SELECT user_id FROM users WHERE email = ?", (email.strip().lower(),)
-        ).fetchone()["user_id"]
-    log_event("first_admin_created", user_id, "user", user_id)
-
-
-def set_user_role(acting_user_id, target_user_id, new_role) -> None:
-    """Admins only. The last remaining admin cannot be demoted."""
-    require_permission(acting_user_id, "manage_users")
-    if new_role not in ROLE_PERMISSIONS:
-        raise ValueError("Unknown role.")
-    with get_connection() as conn:
-        target = conn.execute(
-            "SELECT role FROM users WHERE user_id = ?", (target_user_id,)
-        ).fetchone()
-        if not target:
-            raise ValueError("User not found.")
-        if target["role"] == "admin" and new_role != "admin":
-            admins = conn.execute(
-                "SELECT COUNT(*) FROM users WHERE role = 'admin'"
-            ).fetchone()[0]
-            if admins <= 1:
-                raise ValueError("You cannot remove the last admin.")
-        conn.execute(
-            "UPDATE users SET role = ? WHERE user_id = ?", (new_role, target_user_id)
-        )
-    log_event("role_changed", acting_user_id, "user", target_user_id, new_role)
-
-
 def list_users(acting_user_id):
-    """Admins only."""
-    require_permission(acting_user_id, "manage_users")
+    """List all users. The caller must check permission first."""
     with get_connection() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT user_id, username, email, full_name, role, created_at "
@@ -188,8 +116,7 @@ def list_users(acting_user_id):
 
 
 def get_login_records(acting_user_id, limit=50):
-    """Admins only. Saved login and signup attempts, newest first."""
-    require_permission(acting_user_id, "view_audit_log")
+    """Saved login and signup attempts, newest first. The caller must check permission first."""
     with get_connection() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT e.event_id, e.action, e.created_at, e.details, u.username, u.email "
@@ -239,6 +166,40 @@ def authenticate_user(username_or_email, password):
         return user
     log_event("login_failed", row["user_id"] if row else None, details=f"identifier: {ident}")
     return None
+
+
+# -----------------------------------------------------
+# Last login and inactivity
+# These only read and write dates. Who may delete an account is decided by the caller.
+# -----------------------------------------------------
+INACTIVE_DAYS = 60
+
+
+def touch_last_login(user_id) -> None:
+    """Record that the user just logged in. Call it after a successful login."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET last_login_at = datetime('now') WHERE user_id = ?",
+            (user_id,),
+        )
+
+
+def list_inactive_players(days=INACTIVE_DAYS):
+    """Players (not admins) with no login for `days` days, oldest activity first.
+
+    Someone who has never logged in is counted from their signup date.
+    """
+    with get_connection() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT user_id, username, full_name, municipality, created_at, last_login_at, "
+            "  CAST(julianday('now') - julianday(COALESCE(last_login_at, created_at)) "
+            "       AS INTEGER) AS days_inactive "
+            "FROM users "
+            "WHERE role = 'user' "
+            "  AND datetime(COALESCE(last_login_at, created_at)) <= datetime('now', ?) "
+            "ORDER BY COALESCE(last_login_at, created_at)",
+            (f"-{int(days)} days",),
+        )]
 
 
 def get_user(user_id):
@@ -299,7 +260,6 @@ def add_venue(name, added_by, sport_ids, address=None, municipality=None,
               latitude=None, longitude=None, venue_type=None,
               description=None, status="pending") -> int:
     """Submit a venue. status is 'pending' (needs admin approval) or 'approved'."""
-    require_permission(added_by, "add_venue")
     if status not in ("pending", "approved"):
         raise ValueError("Invalid venue status.")
     with get_connection() as conn:
@@ -320,8 +280,7 @@ def add_venue(name, added_by, sport_ids, address=None, municipality=None,
 
 
 def set_venue_status(venue_id, status, admin_id) -> None:
-    """Approve or reject a venue ('approved' / 'rejected'). Admins only."""
-    require_permission(admin_id, "approve_venue")
+    """Approve or reject a venue ('approved' / 'rejected'). The caller must check permission first."""
     if status not in ("pending", "approved", "rejected"):
         raise ValueError("Invalid venue status.")
     with get_connection() as conn:
@@ -330,9 +289,122 @@ def set_venue_status(venue_id, status, admin_id) -> None:
 
 
 def list_pending_venues(admin_id):
-    """Admins only: venues waiting for approval."""
-    require_permission(admin_id, "approve_venue")
+    """Venues waiting for approval. The caller must check permission first."""
     return list_venues(status="pending")
+
+
+# -----------------------------------------------------
+# Venue edits (name and address)
+# An edit to an APPROVED venue waits in venue_edits, so the approved version
+# stays visible until an admin approves the change.
+# These functions only store and apply edits. The caller must check who is
+# allowed to propose, approve or reject.
+# -----------------------------------------------------
+def propose_venue_edit(venue_id, submitted_by, new_name, new_address=None) -> str:
+    """Change a venue's name and address.
+
+    - Pending venue:  updated in place (there is no approved version yet).
+    - Approved venue: saved as a pending edit; the live venue does not change.
+                      A newer edit replaces an older pending one.
+    - Rejected venue: cannot be edited (ValueError).
+    Returns 'updated' or 'pending_edit'.
+    """
+    new_name = (new_name or "").strip()
+    new_address = (new_address or "").strip() or None
+    if not new_name:
+        raise ValueError("Venue name is required.")
+
+    with get_connection() as conn:
+        venue = conn.execute(
+            "SELECT status FROM venues WHERE venue_id = ?", (venue_id,)
+        ).fetchone()
+        if venue is None:
+            raise ValueError("Venue not found.")
+        if venue["status"] == "rejected":
+            raise ValueError("A rejected venue cannot be edited.")
+
+        if venue["status"] == "pending":
+            conn.execute(
+                "UPDATE venues SET name = ?, address = ? WHERE venue_id = ?",
+                (new_name, new_address, venue_id),
+            )
+            outcome = "updated"
+        else:  # approved: keep the live version, store the proposal
+            conn.execute(
+                "DELETE FROM venue_edits WHERE venue_id = ? AND status = 'pending'",
+                (venue_id,),
+            )
+            conn.execute(
+                "INSERT INTO venue_edits (venue_id, submitted_by, new_name, new_address) "
+                "VALUES (?, ?, ?, ?)",
+                (venue_id, submitted_by, new_name, new_address),
+            )
+            outcome = "pending_edit"
+
+    log_event(
+        "venue_updated" if outcome == "updated" else "venue_edit_proposed",
+        submitted_by, "venue", venue_id,
+    )
+    return outcome
+
+
+def get_pending_edit(venue_id):
+    """The waiting edit for a venue, or None."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM venue_edits WHERE venue_id = ? AND status = 'pending'",
+            (venue_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_pending_venue_edits():
+    """All waiting edits, with the current (approved) values beside the proposed ones."""
+    with get_connection() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT e.edit_id, e.venue_id, e.new_name, e.new_address, e.created_at, "
+            "       v.name AS current_name, v.address AS current_address, "
+            "       u.username AS submitted_by_username "
+            "FROM venue_edits e "
+            "JOIN venues v ON v.venue_id = e.venue_id "
+            "LEFT JOIN users u ON u.user_id = e.submitted_by "
+            "WHERE e.status = 'pending' ORDER BY e.created_at"
+        )]
+
+
+def _review_venue_edit(edit_id, reviewer_id, approve) -> None:
+    with get_connection() as conn:
+        edit = conn.execute(
+            "SELECT venue_id, new_name, new_address FROM venue_edits "
+            "WHERE edit_id = ? AND status = 'pending'",
+            (edit_id,),
+        ).fetchone()
+        if edit is None:
+            raise ValueError("That edit is not waiting for review.")
+        if approve:
+            conn.execute(
+                "UPDATE venues SET name = ?, address = ? WHERE venue_id = ?",
+                (edit["new_name"], edit["new_address"], edit["venue_id"]),
+            )
+        conn.execute(
+            "UPDATE venue_edits SET status = ?, reviewed_by = ?, reviewed_at = datetime('now') "
+            "WHERE edit_id = ?",
+            ("approved" if approve else "rejected", reviewer_id, edit_id),
+        )
+    log_event(
+        "venue_edit_approved" if approve else "venue_edit_rejected",
+        reviewer_id, "venue", edit["venue_id"],
+    )
+
+
+def approve_venue_edit(edit_id, reviewer_id) -> None:
+    """Apply the proposed name and address to the live venue."""
+    _review_venue_edit(edit_id, reviewer_id, approve=True)
+
+
+def reject_venue_edit(edit_id, reviewer_id) -> None:
+    """Discard the proposed edit; the live venue stays as it was."""
+    _review_venue_edit(edit_id, reviewer_id, approve=False)
 
 
 def list_venues(sport_id=None, municipality=None, status="approved"):
@@ -361,7 +433,6 @@ def list_venues(sport_id=None, municipality=None, status="approved"):
 
 def add_recommendation(venue_id, user_id, rating, comment=None) -> None:
     """Rate/review a venue. One review per user per venue (a new one replaces the old)."""
-    require_permission(user_id, "add_review")
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO venue_recommendations (venue_id, user_id, rating, comment) "
@@ -389,7 +460,6 @@ def get_recommendations(venue_id):
 def create_partner_post(requester_id, sport_id, scheduled_at, venue_id=None,
                         skill_level_wanted="any", slots_needed=1, description=None) -> int:
     """scheduled_at format: 'YYYY-MM-DD HH:MM'."""
-    require_permission(requester_id, "create_post")
     with get_connection() as conn:
         cur = conn.execute(
             "INSERT INTO partner_posts (requester_id, sport_id, venue_id, scheduled_at, "
@@ -424,7 +494,6 @@ def list_open_posts(sport_id=None):
 
 def join_partner_post(post_id, user_id) -> None:
     """Ask to join a post. Raises ValueError if it's your own post or already requested."""
-    require_permission(user_id, "join_post")
     with get_connection() as conn:
         post = conn.execute(
             "SELECT requester_id, status FROM partner_posts WHERE post_id = ?", (post_id,)

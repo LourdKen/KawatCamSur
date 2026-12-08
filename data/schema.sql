@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS users (
     bio            TEXT,
     role           TEXT    NOT NULL DEFAULT 'user'
                    CHECK (role IN ('user', 'admin')),
-    created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+    created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    last_login_at  TEXT                           -- NULL = has never logged in
 );
 
 -- -----------------------------------------------------
@@ -158,3 +159,28 @@ CREATE TABLE IF NOT EXISTS audit_events (
 
 CREATE INDEX IF NOT EXISTS idx_audit_user    ON audit_events(user_id);
 CREATE INDEX IF NOT EXISTS idx_audit_action  ON audit_events(action, created_at);
+
+-- -----------------------------------------------------
+-- VENUE_EDITS (a change to the name/address of an APPROVED venue)
+-- The live venue keeps its approved name and address until an admin
+-- approves the edit. Only one pending edit per venue at a time.
+-- -----------------------------------------------------
+CREATE TABLE IF NOT EXISTS venue_edits (
+    edit_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    venue_id      INTEGER NOT NULL,
+    submitted_by  INTEGER,
+    new_name      TEXT    NOT NULL,
+    new_address   TEXT,
+    status        TEXT    NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending', 'approved', 'rejected')),
+    reviewed_by   INTEGER,
+    reviewed_at   TEXT,
+    created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (venue_id)     REFERENCES venues(venue_id) ON DELETE CASCADE,
+    FOREIGN KEY (submitted_by) REFERENCES users(user_id)   ON DELETE SET NULL,
+    FOREIGN KEY (reviewed_by)  REFERENCES users(user_id)   ON DELETE SET NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_venue_edits_one_pending
+    ON venue_edits(venue_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_venue_edits_status ON venue_edits(status);
