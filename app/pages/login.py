@@ -279,7 +279,7 @@ def build(on_signup=None, on_success=None):
 
                 # BACKGROUND IMAGE
                 ft.Image(
-                    src="sports_hero.jpg",
+                    src="wakeboarding-camsur-philippines2_LEAD1.png",
                     fit=ft.BoxFit.COVER,
                     width=float("inf"),
                     height=float("inf"),
