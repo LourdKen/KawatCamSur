@@ -1,3 +1,4 @@
+﻿
 import flet as ft
 
 from app import theme
@@ -7,6 +8,7 @@ from app.auth import (
 )
 from app.pages import (
     dashboard,
+    about,
     partner_finder,
     venues,
     venue_recommendations,
@@ -25,8 +27,6 @@ from database import init_db
 APP_NAME = "KawatCamSur"
 APP_TAGLINE = "Find Your Game, Find Your People"
 
-# Use bottom navigation on phones and portrait tablets.
-# Use sidebar navigation on larger screens.
 MOBILE_BREAKPOINT = 900
 
 DARK_BG = "#0B1120"
@@ -43,6 +43,7 @@ PAGES = {
     "Sports Venues": venues.build,
     "Recommendations": venue_recommendations.build,
     "Profile": profile.build,
+    "About": about.build,
     "Admin Panel": None,
 }
 
@@ -53,8 +54,10 @@ PAGE_PERMISSIONS = {
     "Sports Venues": "view_venues",
     "Recommendations": "submit_venue",
     "Profile": "manage_own_profile",
+    "About": "view_dashboard",
     "Admin Panel": "manage_users",
 }
+
 
 PAGE_ICONS = {
     "Dashboard": ft.Icons.DASHBOARD_OUTLINED,
@@ -62,8 +65,10 @@ PAGE_ICONS = {
     "Sports Venues": ft.Icons.MAP_OUTLINED,
     "Recommendations": ft.Icons.RECOMMEND,
     "Profile": ft.Icons.PERSON_OUTLINE,
+    "About": ft.Icons.INFO_OUTLINE,
     "Admin Panel": ft.Icons.ADMIN_PANEL_SETTINGS,
 }
+
 
 MOBILE_LABELS = {
     "Dashboard": "Home",
@@ -71,6 +76,7 @@ MOBILE_LABELS = {
     "Sports Venues": "Venues",
     "Recommendations": "Recommend",
     "Profile": "Profile",
+    "About": "About",
     "Admin Panel": "Admin",
 }
 
@@ -97,10 +103,283 @@ def main(page: ft.Page):
     is_mobile = False
 
     # ----------------------------------------------
+    # SAMPLE NOTIFICATIONS
+    # ----------------------------------------------
+    # Temporary data only.
+    # These will later be replaced with database data.
+
+    notifications = [
+        {
+            "id": 1,
+            "name": "Alex Santos",
+            "message": "Alex wants to connect with you.",
+            "time": "Just now",
+            "status": "pending",
+            "unread": True,
+        },
+        {
+            "id": 2,
+            "name": "Jamie Reyes",
+            "message": "Jamie wants to connect with you.",
+            "time": "10 minutes ago",
+            "status": "pending",
+            "unread": True,
+        },
+    ]
+
+    # ----------------------------------------------
+    # NOTIFICATION HELPERS
+    # ----------------------------------------------
+
+    def get_pending_count():
+
+        return sum(
+            1
+            for item in notifications
+            if item["status"] == "pending"
+        )
+
+    def handle_notification(notification_id, action):
+
+        for item in notifications:
+            if item["id"] == notification_id:
+                item["status"] = action
+                item["unread"] = False
+                break
+
+        page.pop_dialog()
+        open_notifications()
+
+    def make_notification_item(item):
+
+        colors = theme.get_colors()
+
+        if item["status"] == "pending":
+            status_text = "Pending request"
+            status_color = colors["GREEN"]
+
+            actions = [
+                ft.TextButton(
+                    "Accept",
+                    style=ft.ButtonStyle(
+                        color=colors["GREEN"],
+                    ),
+                    on_click=lambda e, item_id=item["id"]: (
+                        handle_notification(item_id, "accepted")
+                    ),
+                ),
+                ft.TextButton(
+                    "Decline",
+                    style=ft.ButtonStyle(
+                        color=ft.Colors.RED_400,
+                    ),
+                    on_click=lambda e, item_id=item["id"]: (
+                        handle_notification(item_id, "declined")
+                    ),
+                ),
+            ]
+
+        elif item["status"] == "accepted":
+            status_text = "Request accepted"
+            status_color = colors["GREEN"]
+            actions = []
+
+        else:
+            status_text = "Request declined"
+            status_color = colors["MUTED"]
+            actions = []
+
+        return ft.Container(
+            padding=14,
+            bgcolor=colors["SIDEBAR"],
+            border=ft.Border.all(1, colors["BORDER"]),
+            border_radius=12,
+            content=ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[
+                            ft.Container(
+                                width=42,
+                                height=42,
+                                border_radius=50,
+                                bgcolor=colors["ACTIVE_BG"],
+                                alignment=ft.Alignment.CENTER,
+                                content=ft.Icon(
+                                    ft.Icons.PERSON_OUTLINE,
+                                    color=colors["GREEN"],
+                                    size=23,
+                                ),
+                            ),
+
+                            ft.Column(
+                                controls=[
+                                    ft.Text(
+                                        item["name"],
+                                        size=13,
+                                        color=colors["WHITE"],
+                                        weight=ft.FontWeight.BOLD,
+                                    ),
+                                    ft.Text(
+                                        item["time"],
+                                        size=10,
+                                        color=colors["MUTED"],
+                                    ),
+                                ],
+                                spacing=3,
+                                expand=True,
+                            ),
+
+                            ft.Container(
+                                width=8,
+                                height=8,
+                                border_radius=50,
+                                bgcolor=(
+                                    colors["GREEN"]
+                                    if item["unread"]
+                                    else None
+                                ),
+                            ),
+                        ],
+                        spacing=10,
+                    ),
+
+                    ft.Text(
+                        item["message"],
+                        size=12,
+                        color=colors["MUTED"],
+                    ),
+
+                    ft.Text(
+                        status_text,
+                        size=11,
+                        color=status_color,
+                        weight=ft.FontWeight.BOLD,
+                    ),
+
+                    ft.Row(
+                        controls=actions,
+                        alignment=ft.MainAxisAlignment.END,
+                    ) if actions else ft.Container(),
+                ],
+                spacing=8,
+            ),
+        )
+
+    def open_notifications(e=None):
+
+        colors = theme.get_colors()
+
+        # Opening the panel marks notifications as read.
+        for item in notifications:
+            item["unread"] = False
+
+        notification_items = [
+            make_notification_item(item)
+            for item in notifications
+        ]
+
+        if not notification_items:
+            notification_items = [
+                ft.Container(
+                    padding=25,
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Column(
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.NOTIFICATIONS_NONE,
+                                size=35,
+                                color=colors["MUTED"],
+                            ),
+                            ft.Text(
+                                "No notifications yet.",
+                                color=colors["MUTED"],
+                                size=13,
+                            ),
+                        ],
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=10,
+                    ),
+                )
+            ]
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Row(
+                    controls=[
+                        ft.Icon(
+                            ft.Icons.NOTIFICATIONS_OUTLINED,
+                            color=colors["GREEN"],
+                        ),
+                        ft.Text(
+                            "Notifications",
+                            color=colors["WHITE"],
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                    ],
+                    spacing=10,
+                ),
+                content=ft.Container(
+                    width=380,
+                    content=ft.Column(
+                        controls=notification_items,
+                        spacing=10,
+                        scroll=ft.ScrollMode.AUTO,
+                        tight=True,
+                    ),
+                ),
+                actions=[
+                    ft.TextButton(
+                        "Close",
+                        on_click=lambda e: page.pop_dialog(),
+                    ),
+                ],
+                bgcolor=colors["CARD"],
+            )
+        )
+
+        page.update()
+
+    def make_notification_button():
+
+        colors = theme.get_colors()
+        pending_count = get_pending_count()
+
+        return ft.Row(
+            controls=[
+                ft.IconButton(
+                    icon=ft.Icons.NOTIFICATIONS_OUTLINED,
+                    icon_color=colors["WHITE"],
+                    icon_size=22,
+                    tooltip="Notifications",
+                    on_click=open_notifications,
+                ),
+
+                ft.Container(
+                    width=19,
+                    height=19,
+                    border_radius=50,
+                    bgcolor=ft.Colors.RED_500,
+                    alignment=ft.Alignment.CENTER,
+                    visible=pending_count > 0,
+                    content=ft.Text(
+                        str(pending_count),
+                        size=10,
+                        color=ft.Colors.WHITE,
+                        weight=ft.FontWeight.BOLD,
+                    ),
+                ),
+            ],
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+    # ----------------------------------------------
     # RESPONSIVE CONTENT PADDING
     # ----------------------------------------------
 
     def get_content_padding():
+
         width = page.width or 800
 
         if width < 500:
@@ -183,7 +462,7 @@ def main(page: ft.Page):
         )
 
     # ----------------------------------------------
-    # LOGOUT BUTTON (sits beside the theme toggle)
+    # LOGOUT BUTTON
     # ----------------------------------------------
 
     def open_logout_dialog(e):
@@ -210,8 +489,14 @@ def main(page: ft.Page):
                     color=colors["MUTED"],
                 ),
                 actions=[
-                    ft.TextButton("No", on_click=close_dialog),
-                    ft.TextButton("Yes", on_click=confirm_logout),
+                    ft.TextButton(
+                        "No",
+                        on_click=close_dialog,
+                    ),
+                    ft.TextButton(
+                        "Yes",
+                        on_click=confirm_logout,
+                    ),
                 ],
                 actions_alignment=ft.MainAxisAlignment.CENTER,
                 bgcolor=colors["CARD"],
@@ -229,7 +514,7 @@ def main(page: ft.Page):
         )
 
     # ----------------------------------------------
-    # BRAND (logo beside the app name)
+    # BRAND
     # ----------------------------------------------
 
     def make_brand(name_size, logo_size):
@@ -284,10 +569,14 @@ def main(page: ft.Page):
 
         mobile_header.content = ft.Row(
             controls=[
-                make_brand(name_size=21, logo_size=34),
+                make_brand(
+                    name_size=21,
+                    logo_size=34,
+                ),
 
                 ft.Container(expand=True),
 
+                make_notification_button(),
                 make_theme_button(),
                 make_logout_button(),
             ],
@@ -299,27 +588,30 @@ def main(page: ft.Page):
     # PAGE HEADER AND CONTENT
     # ----------------------------------------------
 
-    
     def build_page_content(name):
 
         colors = theme.get_colors()
-
-        theme_button = make_theme_button()
 
         if name == "Admin Panel":
 
             page_content = admin.build(page)
 
+        elif name == "Dashboard":
+
+            page_content = dashboard.build(
+                current_user=current_user,
+            )
+
         elif name == "Profile":
 
             page_content = profile.build(
-    		user_id=(current_user or {}).get("user_id"),
-    		acting_user_id=(current_user or {}).get("user_id"),
-    		email=(current_user or {}).get("email", ""),
-    		full_name=(current_user or {}).get("full_name", ""),
-    		on_logout=show_login,
-    		on_profile_saved=lambda: navigate("Find Partners"),
-	)
+                user_id=(current_user or {}).get("user_id"),
+                acting_user_id=(current_user or {}).get("user_id"),
+                email=(current_user or {}).get("email", ""),
+                full_name=(current_user or {}).get("full_name", ""),
+                on_logout=show_login,
+                on_profile_saved=lambda: navigate("Find Partners"),
+            )
 
         elif name == "Find Partners":
 
@@ -328,6 +620,7 @@ def main(page: ft.Page):
             )
 
         else:
+
             page_content = PAGES[name]()
 
         return ft.Container(
@@ -335,18 +628,17 @@ def main(page: ft.Page):
             bgcolor=colors["BG"],
             content=ft.Column(
                 controls=[
-                    # DESKTOP THEME BUTTON
                     ft.Row(
                         controls=[
                             ft.Container(expand=True),
-                            theme_button,
+                            make_notification_button(),
+                            make_theme_button(),
                             make_logout_button(),
                         ],
                         alignment=ft.MainAxisAlignment.END,
                         visible=not is_mobile,
                     ),
 
-                    # CURRENT PAGE
                     ft.Container(
                         expand=True,
                         content=page_content,
@@ -356,7 +648,6 @@ def main(page: ft.Page):
                 expand=True,
             ),
         )
-
 
     # ----------------------------------------------
     # DESKTOP SIDEBAR
@@ -375,7 +666,8 @@ def main(page: ft.Page):
             border_radius=12,
             bgcolor=(
                 colors["ACTIVE_BG"]
-                if active else None
+                if active
+                else None
             ),
             on_click=lambda e: navigate(name),
             ink=True,
@@ -418,13 +710,15 @@ def main(page: ft.Page):
 
         sidebar.content = ft.Column(
             controls=[
-                # APP BRANDING
                 ft.Container(
                     padding=ft.Padding.only(
                         top=8,
                         bottom=8,
                     ),
-                    content=make_brand(name_size=23, logo_size=38),
+                    content=make_brand(
+                        name_size=23,
+                        logo_size=38,
+                    ),
                 ),
 
                 ft.Divider(
@@ -442,7 +736,10 @@ def main(page: ft.Page):
                 *[
                     make_sidebar_item(name)
                     for name in PAGES
-                    if current_user_has_permission(page, PAGE_PERMISSIONS[name])
+                    if current_user_has_permission(
+                        page,
+                        PAGE_PERMISSIONS[name],
+                    )
                 ],
 
                 ft.Container(expand=True),
@@ -490,7 +787,8 @@ def main(page: ft.Page):
             alignment=ft.Alignment.CENTER,
             bgcolor=(
                 colors["ACTIVE_BG"]
-                if active else None
+                if active
+                else None
             ),
             border_radius=10,
             on_click=lambda e: navigate(name),
@@ -541,7 +839,10 @@ def main(page: ft.Page):
             controls=[
                 make_mobile_item(name)
                 for name in PAGES
-                if current_user_has_permission(page, PAGE_PERMISSIONS[name])
+                if current_user_has_permission(
+                    page,
+                    PAGE_PERMISSIONS[name],
+                )
             ],
             spacing=2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -582,7 +883,10 @@ def main(page: ft.Page):
         permission = PAGE_PERMISSIONS.get(name)
 
         try:
-            require_current_permission(page, permission)
+            require_current_permission(
+                page,
+                permission,
+            )
         except PermissionError:
             return
 
@@ -624,11 +928,8 @@ def main(page: ft.Page):
 
         new_mobile_state = width < MOBILE_BREAKPOINT
 
-        # Update padding when screen size changes.
         content_area.padding = get_content_padding()
 
-        # Rebuild only when switching between
-        # sidebar and bottom navigation layouts.
         if new_mobile_state != is_mobile:
 
             is_mobile = new_mobile_state
@@ -640,6 +941,7 @@ def main(page: ft.Page):
             refresh_page()
 
         else:
+
             page.update()
 
     # ----------------------------------------------
@@ -655,7 +957,7 @@ def main(page: ft.Page):
         current_user = None
         current_page = "Dashboard"
         app_started = False
-        
+
         page.data = None
 
         page.theme_mode = ft.ThemeMode.DARK
@@ -701,7 +1003,9 @@ def main(page: ft.Page):
         current_user = user
         current_page = "Profile"
 
-        page.data = {"user": user}    
+        page.data = {
+            "user": user
+        }
 
         show_app()
 
@@ -755,13 +1059,3 @@ ft.run(
     main,
     assets_dir="assets",
 )
-
-
-
-
-
-
-
-
-
-

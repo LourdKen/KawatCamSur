@@ -1,8 +1,14 @@
+
 import flet as ft
 from app import theme
 
 
+# ==================================================
+# SECTION HEADER
+# ==================================================
+
 def section_header(title, subtitle=None):
+
     colors = theme.get_colors()
 
     controls = [
@@ -29,7 +35,12 @@ def section_header(title, subtitle=None):
     )
 
 
+# ==================================================
+# INFORMATION CARD
+# ==================================================
+
 def info_card(title, description, icon):
+
     colors = theme.get_colors()
 
     return ft.Container(
@@ -70,17 +81,88 @@ def info_card(title, description, icon):
     )
 
 
+# ==================================================
+# DEVELOPER CARD
+# ==================================================
+
+def developer_card(name, photo):
+
+    colors = theme.get_colors()
+
+    return ft.Container(
+        col={"xs": 12, "sm": 4, "md": 4},
+        padding=15,
+        bgcolor=colors["CARD"],
+        border=ft.Border.all(1, colors["BORDER"]),
+        border_radius=15,
+        content=ft.Column(
+            controls=[
+                ft.Container(
+                    width=130,
+                    height=145,
+                    border_radius=12,
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                    content=ft.Image(
+                        src=photo,
+                        width=130,
+                        height=145,
+                        fit=ft.BoxFit.COVER,
+                    ),
+                ),
+
+                ft.Text(
+                    name,
+                    size=14,
+                    weight=ft.FontWeight.BOLD,
+                    color=colors["WHITE"],
+                    text_align=ft.TextAlign.CENTER,
+                ),
+
+                ft.Container(
+                    padding=ft.Padding.symmetric(
+                        horizontal=15,
+                        vertical=5,
+                    ),
+                    bgcolor=colors["ACTIVE_BG"],
+                    border_radius=20,
+                    content=ft.Text(
+                        "Developer",
+                        size=11,
+                        color=colors["GREEN"],
+                        weight=ft.FontWeight.BOLD,
+                    ),
+                ),
+            ],
+            spacing=10,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+
+# ==================================================
+# ABOUT PAGE
+# ==================================================
+
 def build():
+
     colors = theme.get_colors()
 
     return ft.Container(
         bgcolor=colors["BG"],
         expand=True,
-        padding=ft.Padding(left=12, right=12, top=14, bottom=14),
+        padding=ft.Padding(
+            left=12,
+            right=12,
+            top=14,
+            bottom=14,
+        ),
         content=ft.Column(
             controls=[
 
+                # ==================================
                 # PAGE HEADER
+                # ==================================
+
                 ft.Column(
                     controls=[
                         ft.Text(
@@ -98,7 +180,10 @@ def build():
                     spacing=5,
                 ),
 
+                # ==================================
                 # HERO SECTION
+                # ==================================
+
                 ft.Container(
                     width=float("inf"),
                     padding=20,
@@ -151,7 +236,10 @@ def build():
                     ),
                 ),
 
+                # ==================================
                 # ABOUT SECTION
+                # ==================================
+
                 section_header("What is KawatCamSur?"),
 
                 ft.Container(
@@ -175,7 +263,10 @@ def build():
                     ),
                 ),
 
+                # ==================================
                 # FEATURES
+                # ==================================
+
                 section_header(
                     "Website Features",
                     "Explore what you can do with KawatCamSur.",
@@ -213,7 +304,10 @@ def build():
                     run_spacing=12,
                 ),
 
+                # ==================================
                 # PURPOSE AND MISSION
+                # ==================================
+
                 section_header("Our Purpose"),
 
                 ft.Container(
@@ -277,7 +371,10 @@ def build():
                     ),
                 ),
 
+                # ==================================
                 # COVERAGE
+                # ==================================
+
                 section_header("Our Coverage"),
 
                 ft.Container(
@@ -318,7 +415,67 @@ def build():
                     ),
                 ),
 
+                # ==================================
+                # DEVELOPERS
+                # ==================================
+
+                section_header(
+                    "Meet the Developers",
+                    "The team behind KawatCamSur.",
+                ),
+
+                ft.Container(
+                    width=float("inf"),
+                    padding=18,
+                    bgcolor=colors["CARD"],
+                    border=ft.Border.all(1, colors["BORDER"]),
+                    border_radius=15,
+                    content=ft.Column(
+                        controls=[
+                            ft.Text(
+                                "BAI-METRICS",
+                                size=13,
+                                weight=ft.FontWeight.BOLD,
+                                color=colors["GREEN"],
+                            ),
+
+                            ft.Text(
+                                "KawatCamSur Development Team",
+                                size=17,
+                                weight=ft.FontWeight.BOLD,
+                                color=colors["WHITE"],
+                            ),
+
+                            ft.ResponsiveRow(
+                                controls=[
+                                    developer_card(
+                                        "Lourd Kenneth Hugo",
+                                        "lourd.webp.jpg",
+                                    ),
+
+                                    developer_card(
+                                        "Marc Christan Carolino",
+                                        "marc.webp.png",
+                                    ),
+
+                                    developer_card(
+                                        "Laurence Echipare",
+                                        "laurence.webp.jpeg",
+                                    ),
+                                ],
+                                spacing=12,
+                                run_spacing=12,
+                            ),
+                        ],
+                        spacing=15,
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ),
+
+                # ==================================
                 # FOOTER
+                # ==================================
+
                 ft.Container(
                     width=float("inf"),
                     padding=15,
