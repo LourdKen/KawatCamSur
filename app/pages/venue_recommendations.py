@@ -3,7 +3,13 @@ import flet as ft
 import flet_map as ftm
 
 from app import theme
+<<<<<<< HEAD
 from database import add_venue, get_or_create_sport
+=======
+from database import get_or_create_sport
+from app.repositories.venue_repository import submit_venue
+from municipality_centers import pin_for
+>>>>>>> 5f8cddc175f3455abe4a26315e370ec5f4dac39b
 
 
 def build():
@@ -438,18 +444,23 @@ def build():
                 for s in submitted_sports
             ]
 
-            add_venue(
+            submit_venue(
                 name=venue_name.value.strip(),
                 added_by=user["user_id"],
                 sport_ids=sport_ids,
                 address=address.value.strip(),
                 municipality=municipality.value,
                 description=description.value.strip(),
+<<<<<<< HEAD
 
                 latitude=selected_location["latitude"],
                 longitude=selected_location["longitude"],
 
                 status="approved",
+=======
+                latitude=lat,
+                longitude=lon,
+>>>>>>> 5f8cddc175f3455abe4a26315e370ec5f4dac39b
             )
 
         except (ValueError, PermissionError) as err:

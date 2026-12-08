@@ -1,4 +1,4 @@
-"""
+﻿"""
 KawatCamSur - database helper module (SQLite, standard library only).
 
 Usage from any page:
@@ -102,12 +102,47 @@ def log_event(action, user_id=None, entity_type=None, entity_id=None, details=No
         )
 
 
+def require_existing_user(user_id):
+    """Raise an error if the user account does not exist."""
+    if user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT user_id FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+
+    if row is None:
+        raise PermissionError("User account not found.")
+
+    return True
+
+
+def require_admin_user(user_id):
+    """Raise PermissionError unless the user exists and has the admin role."""
+    if user_id is None:
+        raise PermissionError("Administrator access required.")
+
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT role FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+
+    if row is None or row["role"] != "admin":
+        raise PermissionError("Administrator access required.")
+
+    return True
+
 # -----------------------------------------------------
 # Admin reports
 # The caller must check the viewer's permission before using these.
 # -----------------------------------------------------
 def list_users(acting_user_id):
     """List all users. The caller must check permission first."""
+    require_admin_user(acting_user_id)
+
     with get_connection() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT user_id, username, email, full_name, role, created_at "
@@ -117,6 +152,8 @@ def list_users(acting_user_id):
 
 def get_login_records(acting_user_id, limit=50):
     """Saved login and signup attempts, newest first. The caller must check permission first."""
+    require_admin_user(acting_user_id)
+
     with get_connection() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT e.event_id, e.action, e.created_at, e.details, u.username, u.email "
@@ -184,11 +221,15 @@ def touch_last_login(user_id) -> None:
         )
 
 
-def list_inactive_players(days=INACTIVE_DAYS):
-    """Players (not admins) with no login for `days` days, oldest activity first.
 
-    Someone who has never logged in is counted from their signup date.
-    """
+def list_inactive_players(days=INACTIVE_DAYS, admin_id=None):
+    """List inactive regular users. Admin access required."""
+
+    require_admin_user(admin_id)
+
+    if not isinstance(days, int) or isinstance(days, bool) or days < 0:
+        raise ValueError("Days must be a non-negative integer.")
+
     with get_connection() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT user_id, username, full_name, municipality, created_at, last_login_at, "
@@ -198,7 +239,7 @@ def list_inactive_players(days=INACTIVE_DAYS):
             "WHERE role = 'user' "
             "  AND datetime(COALESCE(last_login_at, created_at)) <= datetime('now', ?) "
             "ORDER BY COALESCE(last_login_at, created_at)",
-            (f"-{int(days)} days",),
+            (f"-{days} days",),
         )]
 
 
@@ -220,12 +261,30 @@ def list_sports():
         return [dict(r) for r in conn.execute("SELECT * FROM sports ORDER BY name")]
 
 
-def set_sport_preference(user_id, sport_id, skill_level="beginner") -> None:
-    """Add or update a sport the user plays."""
+def set_sport_preference(
+    user_id,
+    sport_id,
+    skill_level="beginner",
+    acting_user_id=None,
+) -> None:
+    """Add or update a sport preference for the authenticated user."""
+
+    if acting_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    if acting_user_id != user_id:
+        raise PermissionError(
+            "You can only update your own sport preferences."
+        )
+
+    require_existing_user(acting_user_id)
+
     with get_connection() as conn:
         conn.execute(
-            "INSERT INTO sports_preferences (user_id, sport_id, skill_level) VALUES (?, ?, ?) "
-            "ON CONFLICT(user_id, sport_id) DO UPDATE SET skill_level = excluded.skill_level",
+            "INSERT INTO sports_preferences (user_id, sport_id, skill_level) "
+            "VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id, sport_id) "
+            "DO UPDATE SET skill_level = excluded.skill_level",
             (user_id, sport_id, skill_level),
         )
 
@@ -256,41 +315,64 @@ def get_or_create_sport(name) -> int:
         ).lastrowid
 
 
+
 def add_venue(name, added_by, sport_ids, address=None, municipality=None,
               latitude=None, longitude=None, venue_type=None,
-              description=None, status="pending") -> int:
-    """Submit a venue. status is 'pending' (needs admin approval) or 'approved'."""
-    if status not in ("pending", "approved"):
-        raise ValueError("Invalid venue status.")
+              description=None) -> int:
+    """Submit a new venue for administrator approval."""
+
+    if not added_by:
+        raise PermissionError("Authenticated user required.")
+
     with get_connection() as conn:
+        row = conn.execute(
+            "SELECT user_id FROM users WHERE user_id = ?",
+            (added_by,),
+        ).fetchone()
+
+        if row is None:
+            raise PermissionError("User account not found.")
+
         cur = conn.execute(
             "INSERT INTO venues (name, address, municipality, latitude, longitude, "
             "venue_type, description, status, added_by) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
             (name, address, municipality, latitude, longitude, venue_type,
-             description, status, added_by),
+             description, added_by),
         )
+
         venue_id = cur.lastrowid
+
         conn.executemany(
             "INSERT OR IGNORE INTO venue_sports (venue_id, sport_id) VALUES (?, ?)",
             [(venue_id, sid) for sid in sport_ids],
         )
+
     log_event("venue_added", added_by, "venue", venue_id)
+
     return venue_id
 
 
 def set_venue_status(venue_id, status, admin_id) -> None:
-    """Approve or reject a venue ('approved' / 'rejected'). The caller must check permission first."""
+    """Approve or reject a venue."""
+    require_admin_user(admin_id)
+
     if status not in ("pending", "approved", "rejected"):
         raise ValueError("Invalid venue status.")
+
     with get_connection() as conn:
-        conn.execute("UPDATE venues SET status = ? WHERE venue_id = ?", (status, venue_id))
+        conn.execute(
+            "UPDATE venues SET status = ? WHERE venue_id = ?",
+            (status, venue_id),
+        )
+
     log_event(f"venue_{status}", admin_id, "venue", venue_id)
 
 
 def list_pending_venues(admin_id):
-    """Venues waiting for approval. The caller must check permission first."""
-    return list_venues(status="pending")
+    """Return pending venues to administrators only."""
+    require_admin_user(admin_id)
+    return list_venues(status="pending", admin_id=admin_id)
 
 
 # -----------------------------------------------------
@@ -300,51 +382,66 @@ def list_pending_venues(admin_id):
 # These functions only store and apply edits. The caller must check who is
 # allowed to propose, approve or reject.
 # -----------------------------------------------------
-def propose_venue_edit(venue_id, submitted_by, new_name, new_address=None) -> str:
-    """Change a venue's name and address.
 
-    - Pending venue:  updated in place (there is no approved version yet).
-    - Approved venue: saved as a pending edit; the live venue does not change.
-                      A newer edit replaces an older pending one.
-    - Rejected venue: cannot be edited (ValueError).
-    Returns 'updated' or 'pending_edit'.
-    """
+def propose_venue_edit(venue_id, submitted_by, new_name, new_address=None) -> str:
+    """Allow users to edit their own pending venues or propose approved venue edits."""
+
+    require_existing_user(submitted_by)
+
     new_name = (new_name or "").strip()
     new_address = (new_address or "").strip() or None
+
     if not new_name:
         raise ValueError("Venue name is required.")
 
     with get_connection() as conn:
         venue = conn.execute(
-            "SELECT status FROM venues WHERE venue_id = ?", (venue_id,)
+            "SELECT status, added_by FROM venues WHERE venue_id = ?",
+            (venue_id,),
         ).fetchone()
+
         if venue is None:
             raise ValueError("Venue not found.")
+
         if venue["status"] == "rejected":
             raise ValueError("A rejected venue cannot be edited.")
 
         if venue["status"] == "pending":
+            if venue["added_by"] != submitted_by:
+                raise PermissionError(
+                    "You can only edit your own pending venue."
+                )
+
             conn.execute(
                 "UPDATE venues SET name = ?, address = ? WHERE venue_id = ?",
                 (new_name, new_address, venue_id),
             )
+
             outcome = "updated"
-        else:  # approved: keep the live version, store the proposal
+
+        else:
             conn.execute(
-                "DELETE FROM venue_edits WHERE venue_id = ? AND status = 'pending'",
+                "DELETE FROM venue_edits "
+                "WHERE venue_id = ? AND status = 'pending'",
                 (venue_id,),
             )
+
             conn.execute(
-                "INSERT INTO venue_edits (venue_id, submitted_by, new_name, new_address) "
+                "INSERT INTO venue_edits "
+                "(venue_id, submitted_by, new_name, new_address) "
                 "VALUES (?, ?, ?, ?)",
                 (venue_id, submitted_by, new_name, new_address),
             )
+
             outcome = "pending_edit"
 
     log_event(
         "venue_updated" if outcome == "updated" else "venue_edit_proposed",
-        submitted_by, "venue", venue_id,
+        submitted_by,
+        "venue",
+        venue_id,
     )
+
     return outcome
 
 
@@ -358,8 +455,8 @@ def get_pending_edit(venue_id):
     return dict(row) if row else None
 
 
-def list_pending_venue_edits():
-    """All waiting edits, with the current (approved) values beside the proposed ones."""
+def list_pending_venue_edits(admin_id):
+    require_admin_user(admin_id)
     with get_connection() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT e.edit_id, e.venue_id, e.new_name, e.new_address, e.created_at, "
@@ -373,24 +470,30 @@ def list_pending_venue_edits():
 
 
 def _review_venue_edit(edit_id, reviewer_id, approve) -> None:
+    require_admin_user(reviewer_id)
+
     with get_connection() as conn:
         edit = conn.execute(
             "SELECT venue_id, new_name, new_address FROM venue_edits "
             "WHERE edit_id = ? AND status = 'pending'",
             (edit_id,),
         ).fetchone()
+
         if edit is None:
             raise ValueError("That edit is not waiting for review.")
+
         if approve:
             conn.execute(
                 "UPDATE venues SET name = ?, address = ? WHERE venue_id = ?",
                 (edit["new_name"], edit["new_address"], edit["venue_id"]),
             )
+
         conn.execute(
             "UPDATE venue_edits SET status = ?, reviewed_by = ?, reviewed_at = datetime('now') "
             "WHERE edit_id = ?",
             ("approved" if approve else "rejected", reviewer_id, edit_id),
         )
+
     log_event(
         "venue_edit_approved" if approve else "venue_edit_rejected",
         reviewer_id, "venue", edit["venue_id"],
@@ -407,8 +510,20 @@ def reject_venue_edit(edit_id, reviewer_id) -> None:
     _review_venue_edit(edit_id, reviewer_id, approve=False)
 
 
-def list_venues(sport_id=None, municipality=None, status="approved"):
-    """Venues with their sports and average rating. Filters are optional."""
+def list_venues(
+    sport_id=None,
+    municipality=None,
+    status="approved",
+    admin_id=None,
+):
+    """List approved venues publicly; restrict other statuses to admins."""
+
+    if status not in ("approved", "pending", "rejected"):
+        raise ValueError("Invalid venue status.")
+
+    if status != "approved":
+        require_admin_user(admin_id)
+
     sql = (
         "SELECT v.*, "
         "  (SELECT GROUP_CONCAT(s.name, ', ') FROM venue_sports vs "
@@ -419,26 +534,56 @@ def list_venues(sport_id=None, municipality=None, status="approved"):
         "     WHERE r.venue_id = v.venue_id) AS review_count "
         "FROM venues v WHERE v.status = ?"
     )
+
     params = [status]
+
     if sport_id:
         sql += " AND v.venue_id IN (SELECT venue_id FROM venue_sports WHERE sport_id = ?)"
         params.append(sport_id)
+
     if municipality:
         sql += " AND v.municipality = ?"
         params.append(municipality)
+
     sql += " ORDER BY v.name"
+
     with get_connection() as conn:
         return [dict(r) for r in conn.execute(sql, params)]
 
 
-def add_recommendation(venue_id, user_id, rating, comment=None) -> None:
-    """Rate/review a venue. One review per user per venue (a new one replaces the old)."""
+def add_recommendation(
+    venue_id,
+    user_id,
+    rating,
+    comment=None,
+    acting_user_id=None,
+) -> None:
+    """Rate or review a venue with ownership verification."""
+
+    if acting_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    if acting_user_id != user_id:
+        raise PermissionError(
+            "You can only submit reviews using your own account."
+        )
+
+    require_existing_user(acting_user_id)
+
+    if not isinstance(rating, int) or isinstance(rating, bool):
+        raise ValueError("Rating must be an integer.")
+
+    if not 1 <= rating <= 5:
+        raise ValueError("Rating must be between 1 and 5.")
+
     with get_connection() as conn:
         conn.execute(
-            "INSERT INTO venue_recommendations (venue_id, user_id, rating, comment) "
+            "INSERT INTO venue_recommendations "
+            "(venue_id, user_id, rating, comment) "
             "VALUES (?, ?, ?, ?) "
             "ON CONFLICT(venue_id, user_id) DO UPDATE SET "
-            "rating = excluded.rating, comment = excluded.comment, "
+            "rating = excluded.rating, "
+            "comment = excluded.comment, "
             "created_at = datetime('now')",
             (venue_id, user_id, rating, comment),
         )
@@ -457,18 +602,53 @@ def get_recommendations(venue_id):
 # -----------------------------------------------------
 # Partner posts
 # -----------------------------------------------------
-def create_partner_post(requester_id, sport_id, scheduled_at, venue_id=None,
-                        skill_level_wanted="any", slots_needed=1, description=None) -> int:
-    """scheduled_at format: 'YYYY-MM-DD HH:MM'."""
+def create_partner_post(
+    requester_id,
+    sport_id,
+    scheduled_at,
+    venue_id=None,
+    skill_level_wanted="any",
+    slots_needed=1,
+    description=None,
+    acting_user_id=None,
+) -> int:
+    """Create a partner post with ownership verification."""
+
+    if acting_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    if acting_user_id != requester_id:
+        raise PermissionError(
+            "You can only create posts using your own account."
+        )
+
+    require_existing_user(acting_user_id)
+
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO partner_posts (requester_id, sport_id, venue_id, scheduled_at, "
-            "skill_level_wanted, slots_needed, description) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (requester_id, sport_id, venue_id, scheduled_at,
-             skill_level_wanted, slots_needed, description),
+            "INSERT INTO partner_posts "
+            "(requester_id, sport_id, venue_id, scheduled_at, "
+            "skill_level_wanted, slots_needed, description) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                requester_id,
+                sport_id,
+                venue_id,
+                scheduled_at,
+                skill_level_wanted,
+                slots_needed,
+                description,
+            ),
         )
         post_id = cur.lastrowid
-    log_event("partner_post_created", requester_id, "partner_post", post_id)
+
+    log_event(
+        "partner_post_created",
+        requester_id,
+        "partner_post",
+        post_id,
+    )
+
     return post_id
 
 
@@ -492,16 +672,31 @@ def list_open_posts(sport_id=None):
         return [dict(r) for r in conn.execute(sql, params)]
 
 
-def join_partner_post(post_id, user_id) -> None:
-    """Ask to join a post. Raises ValueError if it's your own post or already requested."""
+def join_partner_post(post_id, user_id, acting_user_id=None) -> None:
+    """Ask to join a post with user ownership verification."""
+
+    if acting_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    if acting_user_id != user_id:
+        raise PermissionError(
+            "You can only join posts using your own account."
+        )
+
+    require_existing_user(acting_user_id)
+
     with get_connection() as conn:
         post = conn.execute(
-            "SELECT requester_id, status FROM partner_posts WHERE post_id = ?", (post_id,)
+            "SELECT requester_id, status FROM partner_posts WHERE post_id = ?",
+            (post_id,),
         ).fetchone()
+
         if not post or post["status"] != "open":
             raise ValueError("This post is no longer open.")
+
         if post["requester_id"] == user_id:
             raise ValueError("You can't join your own post.")
+
         try:
             conn.execute(
                 "INSERT INTO partner_responses (post_id, user_id) VALUES (?, ?)",
@@ -509,41 +704,91 @@ def join_partner_post(post_id, user_id) -> None:
             )
         except sqlite3.IntegrityError:
             raise ValueError("You already asked to join this post.")
+
     log_event("partner_join_requested", user_id, "partner_post", post_id)
 
 
-def respond_to_join(response_id, accept: bool, owner_id) -> None:
-    """Post owner accepts/declines. Marks the post 'full' once all slots are taken."""
+def respond_to_join(
+    response_id,
+    accept: bool,
+    owner_id,
+    acting_user_id=None,
+) -> None:
+    """Allow only the authenticated post owner to respond to join requests."""
+
+    if acting_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    if acting_user_id != owner_id:
+        raise PermissionError("You can only manage your own posts.")
+
+    require_existing_user(acting_user_id)
+
+    if not isinstance(accept, bool):
+        raise ValueError("Response must be True or False.")
+
     with get_connection() as conn:
         resp = conn.execute(
-            "SELECT r.post_id, p.requester_id, p.slots_needed FROM partner_responses r "
-            "JOIN partner_posts p ON p.post_id = r.post_id WHERE r.response_id = ?",
+            "SELECT r.post_id, p.requester_id, p.slots_needed "
+            "FROM partner_responses r "
+            "JOIN partner_posts p ON p.post_id = r.post_id "
+            "WHERE r.response_id = ?",
             (response_id,),
         ).fetchone()
-        if not resp or resp["requester_id"] != owner_id:
-            raise ValueError("Only the post owner can respond.")
+
+        if not resp:
+            raise ValueError("Join request not found.")
+
+        if resp["requester_id"] != owner_id:
+            raise PermissionError("Only the post owner can respond.")
+
+        new_status = "accepted" if accept else "declined"
+
         conn.execute(
             "UPDATE partner_responses SET status = ? WHERE response_id = ?",
-            ("accepted" if accept else "declined", response_id),
+            (new_status, response_id),
         )
+
         accepted = conn.execute(
-            "SELECT COUNT(*) FROM partner_responses WHERE post_id = ? AND status = 'accepted'",
+            "SELECT COUNT(*) FROM partner_responses "
+            "WHERE post_id = ? AND status = 'accepted'",
             (resp["post_id"],),
         ).fetchone()[0]
+
         if accepted >= resp["slots_needed"]:
             conn.execute(
-                "UPDATE partner_posts SET status = 'full' WHERE post_id = ?", (resp["post_id"],)
+                "UPDATE partner_posts SET status = 'full' WHERE post_id = ?",
+                (resp["post_id"],),
             )
 
+    log_event(
+        f"partner_join_{new_status}",
+        acting_user_id,
+        "partner_post",
+        resp["post_id"],
+    )
 
-def save_user_profile(user_id, full_name, municipality, bio, sports, skill_level):
-    """
-    Save a user's profile information and selected sports.
-    The selected skill level will apply to all selected sports.
-    """
+
+
+
+def save_user_profile(
+    user_id,
+    full_name,
+    municipality,
+    bio,
+    sports,
+    skill_level,
+    acting_user_id=None,
+):
 
     if not user_id:
         raise ValueError("A valid user ID is required.")
+
+    if acting_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    if acting_user_id != user_id:
+        raise PermissionError("You can only update your own profile.")
 
     if not full_name or not full_name.strip():
         raise ValueError("Full name is required.")
@@ -629,13 +874,13 @@ def save_user_profile(user_id, full_name, municipality, bio, sports, skill_level
 
 def list_partner_profiles(current_user_id=None):
     """
-    Retrieve all registered users and their selected sports.
-    Includes the currently logged-in user.
+    Retrieve registered users and their selected sports.
+    Only authenticated users can access the partner directory.
     """
 
-    conn = get_connection()
+    require_existing_user(current_user_id)
 
-    try:
+    with get_connection() as conn:
         query = """
             SELECT
                 users.user_id,
@@ -649,15 +894,13 @@ def list_partner_profiles(current_user_id=None):
                 ON users.user_id = sports_preferences.user_id
             LEFT JOIN sports
                 ON sports_preferences.sport_id = sports.sport_id
+            WHERE users.role = 'user'
             ORDER BY users.full_name, sports.name
         """
 
         rows = conn.execute(query).fetchall()
 
         return [dict(row) for row in rows]
-
-    finally:
-        conn.close()
 
 
 # -----------------------------------------------------
@@ -678,3 +921,4 @@ if __name__ == "__main__":
     init_db()
     print("Database ready at:", DB_PATH)
     print("Stats:", get_dashboard_stats())
+
