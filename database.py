@@ -917,6 +917,272 @@ def get_dashboard_stats():
         }
 
 
+# -----------------------------------------------------
+# ADMIN-ASSISTED PASSWORD RECOVERY
+# -----------------------------------------------------
+
+def request_password_reset(email):
+    """
+    Create a pending password reset request.
+
+    Returns True if a request was created, False otherwise.
+    The UI should display a generic message either way.
+    """
+    email = (email or "").strip().lower()
+
+    if not email:
+        return False
+
+    with get_connection() as conn:
+        # Expire approved requests whose recovery codes have expired.
+        conn.execute(
+            """
+            UPDATE password_reset_requests
+            SET status = 'expired', token_hash = NULL
+            WHERE status = 'approved'
+              AND expires_at <= datetime('now')
+            """
+        )
+
+        user = conn.execute(
+            "SELECT user_id FROM users WHERE LOWER(email) = ?",
+            (email,),
+        ).fetchone()
+
+        if user is None:
+            return False
+
+        try:
+            conn.execute(
+                """
+                INSERT INTO password_reset_requests (user_id)
+                VALUES (?)
+                """,
+                (user["user_id"],),
+            )
+        except sqlite3.IntegrityError:
+            # An active request already exists for this account.
+            return False
+
+        user_id = user["user_id"]
+
+    log_event(
+        "password_reset_requested",
+        user_id,
+        "password_reset",
+        user_id,
+    )
+
+    return True
+
+
+def list_password_reset_requests(admin_id):
+    """List password reset requests. Admin access required."""
+    require_admin_user(admin_id)
+
+    with get_connection() as conn:
+        return [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT
+                    r.reset_id,
+                    r.user_id,
+                    u.username,
+                    u.email,
+                    u.full_name,
+                    r.status,
+                    r.requested_at,
+                    r.reviewed_at,
+                    r.expires_at
+                FROM password_reset_requests r
+                JOIN users u ON u.user_id = r.user_id
+                ORDER BY
+                    CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END,
+                    r.requested_at DESC
+                """
+            )
+        ]
+
+
+def approve_password_reset(reset_id, admin_id, expiry_minutes=15):
+    """
+    Approve a pending request and generate a one-time recovery code.
+
+    The raw code is returned once. Only its SHA-256 hash is stored.
+    """
+    require_admin_user(admin_id)
+
+    if (
+        not isinstance(expiry_minutes, int)
+        or isinstance(expiry_minutes, bool)
+        or not 5 <= expiry_minutes <= 1440
+    ):
+        raise ValueError("Expiry must be between 5 and 1440 minutes.")
+
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    with get_connection() as conn:
+        result = conn.execute(
+            """
+            UPDATE password_reset_requests
+            SET
+                token_hash = ?,
+                status = 'approved',
+                reviewed_by = ?,
+                reviewed_at = datetime('now'),
+                expires_at = datetime('now', ?)
+            WHERE reset_id = ?
+              AND status = 'pending'
+            """,
+            (
+                token_hash,
+                admin_id,
+                f"+{expiry_minutes} minutes",
+                reset_id,
+            ),
+        )
+
+        if result.rowcount != 1:
+            raise ValueError(
+                "Request not found or it is no longer pending."
+            )
+
+        user_id = conn.execute(
+            """
+            SELECT user_id
+            FROM password_reset_requests
+            WHERE reset_id = ?
+            """,
+            (reset_id,),
+        ).fetchone()["user_id"]
+
+    log_event(
+        "password_reset_approved",
+        admin_id,
+        "password_reset",
+        reset_id,
+        f"Approved recovery request for user ID {user_id}.",
+    )
+
+    return token
+
+
+def reject_password_reset(reset_id, admin_id):
+    """Reject a pending password reset request."""
+    require_admin_user(admin_id)
+
+    with get_connection() as conn:
+        result = conn.execute(
+            """
+            UPDATE password_reset_requests
+            SET
+                status = 'rejected',
+                reviewed_by = ?,
+                reviewed_at = datetime('now'),
+                token_hash = NULL
+            WHERE reset_id = ?
+              AND status = 'pending'
+            """,
+            (admin_id, reset_id),
+        )
+
+        if result.rowcount != 1:
+            raise ValueError(
+                "Request not found or it is no longer pending."
+            )
+
+        user_id = conn.execute(
+            """
+            SELECT user_id
+            FROM password_reset_requests
+            WHERE reset_id = ?
+            """,
+            (reset_id,),
+        ).fetchone()["user_id"]
+
+    log_event(
+        "password_reset_rejected",
+        admin_id,
+        "password_reset",
+        reset_id,
+        f"Rejected recovery request for user ID {user_id}.",
+    )
+
+
+def complete_password_reset(token, new_password):
+    """
+    Complete a password reset using a valid, unexpired recovery code.
+
+    Returns True on success and False if the code is invalid or expired.
+    """
+    if not new_password or len(new_password) < 8:
+        raise ValueError("Password must be at least 8 characters.")
+
+    token = (token or "").strip()
+
+    if not token:
+        return False
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    password_hash = _hash_password(new_password)
+
+    with get_connection() as conn:
+        request = conn.execute(
+            """
+            SELECT reset_id, user_id
+            FROM password_reset_requests
+            WHERE token_hash = ?
+              AND status = 'approved'
+              AND expires_at > datetime('now')
+            """,
+            (token_hash,),
+        ).fetchone()
+
+        if request is None:
+            return False
+
+        conn.execute(
+            """
+            UPDATE users
+            SET password_hash = ?
+            WHERE user_id = ?
+            """,
+            (password_hash, request["user_id"]),
+        )
+
+        conn.execute(
+            """
+            UPDATE password_reset_requests
+            SET
+                status = 'used',
+                token_hash = NULL,
+                used_at = datetime('now')
+            WHERE reset_id = ?
+            """,
+            (request["reset_id"],),
+        )
+
+        conn.execute(
+            """
+            INSERT INTO audit_events
+                (user_id, action, entity_type, entity_id, details)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                request["user_id"],
+                "password_reset_completed",
+                "user",
+                request["user_id"],
+                "Password successfully reset using an approved recovery code.",
+            ),
+        )
+
+    return True
+
+
+
 if __name__ == "__main__":
     init_db()
     print("Database ready at:", DB_PATH)

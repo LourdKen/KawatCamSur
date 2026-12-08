@@ -184,3 +184,42 @@ CREATE TABLE IF NOT EXISTS venue_edits (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_venue_edits_one_pending
     ON venue_edits(venue_id) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_venue_edits_status ON venue_edits(status);
+
+
+-- -----------------------------------------------------
+-- PASSWORD RESET REQUESTS
+-- Admin-assisted account recovery
+-- -----------------------------------------------------
+CREATE TABLE IF NOT EXISTS password_reset_requests (
+    reset_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL,
+    token_hash     TEXT,
+    status         TEXT NOT NULL DEFAULT 'pending'
+                   CHECK (status IN (
+                       'pending',
+                       'approved',
+                       'rejected',
+                       'used',
+                       'expired'
+                   )),
+    requested_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    reviewed_by    INTEGER,
+    reviewed_at    TEXT,
+    expires_at     TEXT,
+    used_at        TEXT,
+
+    FOREIGN KEY (user_id)
+        REFERENCES users(user_id) ON DELETE CASCADE,
+
+    FOREIGN KEY (reviewed_by)
+        REFERENCES users(user_id) ON DELETE SET NULL
+);
+
+-- Prevent multiple active recovery requests for one account.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_password_reset_active
+ON password_reset_requests(user_id)
+WHERE status IN ('pending', 'approved');
+
+-- Speed up administrator request listings.
+CREATE INDEX IF NOT EXISTS idx_password_reset_status
+ON password_reset_requests(status, requested_at);

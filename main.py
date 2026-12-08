@@ -1,4 +1,4 @@
-﻿import flet as ft
+import flet as ft
 
 from app import theme
 from app.auth import (
@@ -13,6 +13,7 @@ from app.pages import (
     profile,
     login,
     signup,
+    admin,
 )
 from database import init_db
 
@@ -42,6 +43,7 @@ PAGES = {
     "Sports Venues": venues.build,
     "Recommendations": venue_recommendations.build,
     "Profile": profile.build,
+    "Admin Panel": None,
 }
 
 
@@ -51,6 +53,7 @@ PAGE_PERMISSIONS = {
     "Sports Venues": "view_venues",
     "Recommendations": "submit_venue",
     "Profile": "manage_own_profile",
+    "Admin Panel": "manage_users",
 }
 
 PAGE_ICONS = {
@@ -59,6 +62,7 @@ PAGE_ICONS = {
     "Sports Venues": ft.Icons.MAP_OUTLINED,
     "Recommendations": ft.Icons.RECOMMEND,
     "Profile": ft.Icons.PERSON_OUTLINE,
+    "Admin Panel": ft.Icons.ADMIN_PANEL_SETTINGS,
 }
 
 MOBILE_LABELS = {
@@ -67,6 +71,7 @@ MOBILE_LABELS = {
     "Sports Venues": "Venues",
     "Recommendations": "Recommend",
     "Profile": "Profile",
+    "Admin Panel": "Admin",
 }
 
 
@@ -301,7 +306,11 @@ def main(page: ft.Page):
 
         theme_button = make_theme_button()
 
-        if name == "Profile":
+        if name == "Admin Panel":
+
+            page_content = admin.build(page)
+
+        elif name == "Profile":
 
             page_content = profile.build(
     		user_id=(current_user or {}).get("user_id"),
@@ -746,6 +755,9 @@ ft.run(
     main,
     assets_dir="assets",
 )
+
+
+
 
 
 

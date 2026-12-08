@@ -1,5 +1,5 @@
 import flet as ft
-from database import authenticate_user
+from database import authenticate_user, request_password_reset, complete_password_reset
 
 # =====================================
 # KAWATCAMSUR COLORS
@@ -71,15 +71,170 @@ def build(on_signup=None, on_success=None):
         error_text.visible = True
         error_text.update()
 
-    def show_message(e):
-        e.control.page.show_dialog(
-            ft.SnackBar(
-                content=ft.Text(
-                    "This feature will be connected later."
-                )
-            )
+    def show_forgot_password(e):
+        page = e.control.page
+
+        reset_email = ft.TextField(
+            label="Registered Email Address",
+            hint_text="name@example.com",
+            prefix_icon=ft.Icons.EMAIL_OUTLINED,
+            keyboard_type=ft.KeyboardType.EMAIL,
+            autofocus=True,
         )
 
+        def submit_request(ev):
+            email = (reset_email.value or "").strip()
+
+            if not email:
+                reset_email.error_text = "Please enter your email."
+                reset_email.update()
+                return
+
+            request_password_reset(email)
+
+            page.pop_dialog()
+            page.show_dialog(
+                ft.SnackBar(
+                    content=ft.Text(
+                        "If an account matches that email, "
+                        "a password recovery request has been submitted."
+                    )
+                )
+            )
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Forgot Password?"),
+                content=ft.Column(
+                    tight=True,
+                    controls=[
+                        ft.Text(
+                            "Enter your registered email address. "
+                            "An administrator will review your request."
+                        ),
+                        reset_email,
+                    ],
+                ),
+                actions=[
+                    ft.TextButton(
+                        "Cancel",
+                        on_click=lambda ev: page.pop_dialog(),
+                    ),
+                    ft.Button(
+                        "Submit Request",
+                        on_click=submit_request,
+                    ),
+                ],
+            )
+        )
+    def show_recovery_code(e):
+        page = e.control.page
+
+        code_field = ft.TextField(
+            label="Recovery Code",
+            hint_text="Enter the code provided by the admin",
+            prefix_icon=ft.Icons.KEY_OUTLINED,
+            autofocus=True,
+        )
+
+        new_password = ft.TextField(
+            label="New Password",
+            password=True,
+            can_reveal_password=True,
+            prefix_icon=ft.Icons.LOCK_OUTLINE,
+        )
+
+        confirm_password = ft.TextField(
+            label="Confirm New Password",
+            password=True,
+            can_reveal_password=True,
+            prefix_icon=ft.Icons.LOCK_OUTLINE,
+        )
+
+        def submit_reset(ev):
+            token = (code_field.value or "").strip()
+            password = new_password.value or ""
+            confirmation = confirm_password.value or ""
+
+            if not token:
+                code_field.error_text = "Enter your recovery code."
+                code_field.update()
+                return
+
+            if len(password) < 8:
+                new_password.error_text = "Password must be at least 8 characters."
+                new_password.update()
+                return
+
+            if password != confirmation:
+                confirm_password.error_text = "Passwords do not match."
+                confirm_password.update()
+                return
+
+            try:
+                success = complete_password_reset(token, password)
+            except ValueError as ex:
+                new_password.error_text = str(ex)
+                new_password.update()
+                return
+            except Exception:
+                page.show_dialog(
+                    ft.SnackBar(
+                        content=ft.Text(
+                            "Unable to reset your password. Please try again."
+                        )
+                    )
+                )
+                return
+
+            if not success:
+                code_field.error_text = "Invalid or expired recovery code."
+                code_field.update()
+                return
+
+            page.pop_dialog()
+
+            password_field.value = ""
+            email_field.value = ""
+            show_error("")
+
+            page.show_dialog(
+                ft.SnackBar(
+                    content=ft.Text(
+                        "Password reset successful! You can now log in."
+                    )
+                )
+            )
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Reset Your Password"),
+                content=ft.Column(
+                    tight=True,
+                    controls=[
+                        ft.Text(
+                            "Enter the one-time recovery code provided "
+                            "by your administrator, then choose a new password."
+                        ),
+                        code_field,
+                        new_password,
+                        confirm_password,
+                    ],
+                ),
+                actions=[
+                    ft.TextButton(
+                        "Cancel",
+                        on_click=lambda ev: page.pop_dialog(),
+                    ),
+                    ft.Button(
+                        "Reset Password",
+                        on_click=submit_reset,
+                    ),
+                ],
+            )
+        )
     def do_login(e):
         page = e.control.page
 
@@ -237,7 +392,12 @@ def build(on_signup=None, on_success=None):
                             style=ft.ButtonStyle(
                                 color=TEAL,
                             ),
-                            on_click=show_message,
+                            on_click=show_forgot_password,
+                        ),
+                        ft.TextButton(
+                            "I have a recovery code",
+                            style=ft.ButtonStyle(color=TEAL),
+                            on_click=show_recovery_code,
                         ),
                     ],
                 ),
@@ -303,3 +463,4 @@ def build(on_signup=None, on_success=None):
             ],
         ),
     )
+
