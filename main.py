@@ -218,11 +218,7 @@ def main(page: ft.Page):
 
         colors = theme.get_colors()
 
-        logo_file = (
-            "logo.png"
-            if theme.current_theme == "dark"
-            else "logo_light.png"
-        )
+        logo_file = "logo.png"
 
         return ft.Column(
             controls=[

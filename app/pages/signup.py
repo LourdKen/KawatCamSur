@@ -187,7 +187,7 @@ def build(on_login=None):
                             spacing=10,
                             controls=[
                                 ft.Image(
-                                    src="logo_light.png",
+                                    src="logo.png",
                                     width=46,
                                     height=46,
                                     fit=ft.BoxFit.CONTAIN,
@@ -338,7 +338,7 @@ def build(on_login=None):
 
                 # BACKGROUND IMAGE
                 ft.Image(
-                    src="sports_hero.jpg",
+                    src="wakeboarding-camsur-philippines2_LEAD1.png",
                     fit=ft.BoxFit.COVER,
                     width=float("inf"),
                     height=float("inf"),

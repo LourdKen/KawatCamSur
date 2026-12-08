@@ -1,18 +1,24 @@
+
 import flet as ft
+import flet_map as ftm
 
 from app import theme
 from database import add_venue, get_or_create_sport
-from municipality_centers import pin_for
 
 
 def build():
     colors = theme.get_colors()
 
     # =====================================
-    # SELECTED SPORTS
+    # SELECTED SPORTS AND MAP LOCATION
     # =====================================
 
     selected_sports = set()
+
+    selected_location = {
+        "latitude": None,
+        "longitude": None,
+    }
 
     # =====================================
     # VENUE NAME
@@ -99,7 +105,7 @@ def build():
     )
 
     # =====================================
-    # OTHER SPORT TEXT FIELD
+    # OTHER SPORT
     # =====================================
 
     other_sport_field = ft.TextField(
@@ -169,6 +175,117 @@ def build():
         sport_checkboxes.append(checkbox)
 
     # =====================================
+    # MAP LOCATION DISPLAY
+    # =====================================
+
+    location_status = ft.Text(
+        "No location selected. Click the map to place a pin.",
+        size=13,
+        color=colors["MUTED"],
+    )
+
+    coordinates_text = ft.Text(
+        "Latitude: Not selected | Longitude: Not selected",
+        size=12,
+        color=colors["MUTED"],
+    )
+
+    # =====================================
+    # MAP MARKER LAYER
+    # =====================================
+
+    marker_layer = ftm.MarkerLayer(
+        markers=[]
+    )
+
+    # =====================================
+    # MAP TAP HANDLER
+    # =====================================
+
+    def select_map_location(e: ftm.MapTapEvent):
+
+        latitude = e.coordinates.latitude
+        longitude = e.coordinates.longitude
+
+        selected_location["latitude"] = latitude
+        selected_location["longitude"] = longitude
+
+        # Remove previous pin and place the new one.
+
+        marker_layer.markers.clear()
+
+        marker_layer.markers.append(
+            ftm.Marker(
+                coordinates=ftm.MapLatitudeLongitude(
+                    latitude=latitude,
+                    longitude=longitude,
+                ),
+                width=45,
+                height=45,
+                content=ft.Icon(
+                    ft.Icons.LOCATION_ON,
+                    color=ft.Colors.RED,
+                    size=42,
+                ),
+            )
+        )
+
+        location_status.value = "Venue location selected!"
+        location_status.color = colors["GREEN"]
+
+        coordinates_text.value = (
+            f"Latitude: {latitude:.6f} | "
+            f"Longitude: {longitude:.6f}"
+        )
+
+        coordinates_text.color = colors["WHITE"]
+
+        e.page.update()
+
+    # =====================================
+    # INTERACTIVE OPENSTREETMAP
+    # =====================================
+
+    venue_map = ft.Container(
+        height=380,
+        width=float("inf"),
+        border=ft.Border.all(
+            1,
+            colors["BORDER"],
+        ),
+        border_radius=12,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        content=ftm.Map(
+            expand=True,
+
+            initial_center=ftm.MapLatitudeLongitude(
+                latitude=13.58,
+                longitude=123.28,
+            ),
+
+            initial_zoom=9,
+
+            on_tap=select_map_location,
+
+            layers=[
+                ftm.TileLayer(
+                    url_template=(
+                        "https://tile.openstreetmap.org/"
+                        "{z}/{x}/{y}.png"
+                    ),
+                    user_agent_package_name="kawatcamsur/1.0",
+                ),
+
+                marker_layer,
+
+                ftm.SimpleAttribution(
+                    text="© OpenStreetMap contributors"
+                ),
+            ],
+        ),
+    )
+
+    # =====================================
     # STATUS MESSAGE
     # =====================================
 
@@ -179,10 +296,25 @@ def build():
     )
 
     # =====================================
+    # SUBMIT BUTTON
+    # =====================================
+
+    submit_button = ft.Button(
+        "Submit Venue",
+        icon=ft.Icons.SEND,
+        bgcolor=colors["GREEN"],
+        color="#0B1120",
+        height=48,
+        width=float("inf"),
+    )
+
+    # =====================================
     # SUBMIT VENUE
     # =====================================
 
     def submit_venue(e):
+
+        # VALIDATE VENUE NAME
 
         if not venue_name.value or not venue_name.value.strip():
 
@@ -190,6 +322,8 @@ def build():
             status_message.color = ft.Colors.RED
             e.page.update()
             return
+
+        # VALIDATE MUNICIPALITY
 
         if not municipality.value:
 
@@ -201,12 +335,31 @@ def build():
             e.page.update()
             return
 
+        # VALIDATE ADDRESS
+
         if not address.value or not address.value.strip():
 
             status_message.value = "Please enter the complete address."
             status_message.color = ft.Colors.RED
             e.page.update()
             return
+
+        # VALIDATE MAP LOCATION
+
+        if (
+            selected_location["latitude"] is None
+            or selected_location["longitude"] is None
+        ):
+
+            status_message.value = (
+                "Please select the exact venue location on the map."
+            )
+
+            status_message.color = ft.Colors.RED
+            e.page.update()
+            return
+
+        # VALIDATE SPORTS
 
         if not selected_sports:
 
@@ -232,6 +385,8 @@ def build():
                 e.page.update()
                 return
 
+        # VALIDATE DESCRIPTION
+
         if not description.value or not description.value.strip():
 
             status_message.value = (
@@ -242,7 +397,7 @@ def build():
             e.page.update()
             return
 
-        # PREPARE SELECTED SPORTS
+        # PREPARE SPORTS
 
         submitted_sports = selected_sports.copy()
 
@@ -254,6 +409,8 @@ def build():
                 other_sport_field.value.strip()
             )
 
+        # GET CURRENT USER
+
         user = (e.page.data or {}).get("user")
 
         if not user:
@@ -263,12 +420,22 @@ def build():
             e.page.update()
             return
 
-        lat, lon = pin_for(municipality.value)
+        # =====================================
+        # SAVE VENUE
+        # =====================================
+
+        submit_button.disabled = True
+
+        status_message.value = "Saving venue..."
+        status_message.color = colors["MUTED"]
+
+        e.page.update()
 
         try:
 
             sport_ids = [
-                get_or_create_sport(s) for s in submitted_sports
+                get_or_create_sport(s)
+                for s in submitted_sports
             ]
 
             add_venue(
@@ -278,32 +445,56 @@ def build():
                 address=address.value.strip(),
                 municipality=municipality.value,
                 description=description.value.strip(),
-                latitude=lat,
-                longitude=lon,
-                status="approved",   # change to "pending" to require admin approval
+
+                latitude=selected_location["latitude"],
+                longitude=selected_location["longitude"],
+
+                status="approved",
             )
 
         except (ValueError, PermissionError) as err:
 
             status_message.value = str(err)
             status_message.color = ft.Colors.RED
+
+            submit_button.disabled = False
             e.page.update()
             return
 
+        except Exception as err:
+
+            print(f"Venue submission error: {err}")
+
+            status_message.value = (
+                "Something went wrong while saving the venue."
+            )
+
+            status_message.color = ft.Colors.RED
+
+            submit_button.disabled = False
+            e.page.update()
+            return
+
+        # =====================================
+        # SUCCESS MESSAGE
+        # =====================================
+
         status_message.value = (
-            f"Venue '{venue_name.value.strip()}' was added to Sports Venues!"
+            f"Venue '{venue_name.value.strip()}' "
+            "was successfully added to Sports Venues!"
         )
 
         status_message.color = colors["GREEN"]
 
-        status_message.color = colors["GREEN"]
-
+        # =====================================
         # RESET FORM
+        # =====================================
 
         venue_name.value = ""
         municipality.value = None
         address.value = ""
         description.value = ""
+
         other_sport_field.value = ""
         other_sport_field.visible = False
 
@@ -312,21 +503,30 @@ def build():
         for checkbox in sport_checkboxes:
             checkbox.value = False
 
+        # RESET SELECTED MAP LOCATION
+
+        selected_location["latitude"] = None
+        selected_location["longitude"] = None
+
+        marker_layer.markers.clear()
+
+        location_status.value = (
+            "No location selected. Click the map to place a pin."
+        )
+
+        location_status.color = colors["MUTED"]
+
+        coordinates_text.value = (
+            "Latitude: Not selected | Longitude: Not selected"
+        )
+
+        coordinates_text.color = colors["MUTED"]
+
+        submit_button.disabled = False
+
         e.page.update()
 
-    # =====================================
-    # SUBMIT BUTTON
-    # =====================================
-
-    submit_button = ft.Button(
-        "Submit Venue",
-        icon=ft.Icons.SEND,
-        bgcolor=colors["GREEN"],
-        color="#0B1120",
-        height=48,
-        width=float("inf"),
-        on_click=submit_venue,
-    )
+    submit_button.on_click = submit_venue
 
     # =====================================
     # SECTION HEADER
@@ -387,8 +587,10 @@ def build():
         bgcolor=colors["CARD"],
         border=ft.Border.all(1, colors["BORDER"]),
         border_radius=14,
+
         content=ft.Column(
             controls=[
+
                 section_header(
                     ft.Icons.ADD_BUSINESS,
                     "Venue Information",
@@ -403,6 +605,34 @@ def build():
                     color=colors["BORDER"],
                 ),
 
+                # MAP LOCATION SECTION
+
+                section_header(
+                    ft.Icons.MAP,
+                    "Pin Venue Location",
+                    "Navigate the map and click the exact location "
+                    "of your sports venue.",
+                ),
+
+                ft.Text(
+                    "Instructions: You can zoom in, zoom out, "
+                    "and drag the map. Click the exact venue location "
+                    "to place your pin.",
+                    size=12,
+                    color=colors["MUTED"],
+                ),
+
+                venue_map,
+
+                location_status,
+                coordinates_text,
+
+                ft.Divider(
+                    color=colors["BORDER"],
+                ),
+
+                # SPORTS SECTION
+
                 section_header(
                     ft.Icons.SPORTS,
                     "Available Sports",
@@ -410,14 +640,13 @@ def build():
                 ),
 
                 sports_selection,
-
-                # APPEARS WHEN OTHER IS SELECTED
-
                 other_sport_field,
 
                 ft.Divider(
                     color=colors["BORDER"],
                 ),
+
+                # DESCRIPTION SECTION
 
                 section_header(
                     ft.Icons.DESCRIPTION,
@@ -426,10 +655,13 @@ def build():
                 ),
 
                 description,
+
                 status_message,
                 submit_button,
             ],
+
             spacing=16,
+
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )
@@ -443,6 +675,7 @@ def build():
         expand=True,
         width=float("inf"),
         padding=12,
+
         content=ft.Column(
             controls=[
                 ft.Text(
@@ -461,9 +694,11 @@ def build():
 
                 form_card,
             ],
+
             spacing=15,
             scroll=ft.ScrollMode.AUTO,
             expand=True,
+
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )

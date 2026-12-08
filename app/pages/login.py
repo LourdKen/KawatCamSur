@@ -140,7 +140,7 @@ def build(on_signup=None, on_success=None):
                             spacing=10,
                             controls=[
                                 ft.Image(
-                                    src="logo_light.png",
+                                    src="logo.png",
                                     width=46,
                                     height=46,
                                     fit=ft.BoxFit.CONTAIN,
