@@ -181,16 +181,24 @@ def build(on_login=None):
                     spacing=8,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     controls=[
-                        ft.Icon(
-                            ft.Icons.SPORTS,
-                            color=TEAL,
-                            size=38,
-                        ),
-                        ft.Text(
-                            "KawatCamSur",
-                            size=27,
-                            weight=ft.FontWeight.BOLD,
-                            color=TEAL,
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.CENTER,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=10,
+                            controls=[
+                                ft.Image(
+                                    src="logo_light.png",
+                                    width=46,
+                                    height=46,
+                                    fit=ft.BoxFit.CONTAIN,
+                                ),
+                                ft.Text(
+                                    "KawatCamSur",
+                                    size=27,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=TEAL,
+                                ),
+                            ],
                         ),
                         ft.Text(
                             "FIND YOUR GAME. FIND YOUR PEOPLE.",

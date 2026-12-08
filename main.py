@@ -165,6 +165,99 @@ def main(page: ft.Page):
         )
 
     # ----------------------------------------------
+    # LOGOUT BUTTON (sits beside the theme toggle)
+    # ----------------------------------------------
+
+    def open_logout_dialog(e):
+
+        colors = theme.get_colors()
+
+        def close_dialog(ev):
+            page.pop_dialog()
+
+        def confirm_logout(ev):
+            page.pop_dialog()
+            show_login()
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text(
+                    "Log Out?",
+                    color=colors["WHITE"],
+                    weight=ft.FontWeight.BOLD,
+                ),
+                content=ft.Text(
+                    "Are you sure you want to log out?",
+                    color=colors["MUTED"],
+                ),
+                actions=[
+                    ft.TextButton("No", on_click=close_dialog),
+                    ft.TextButton("Yes", on_click=confirm_logout),
+                ],
+                actions_alignment=ft.MainAxisAlignment.CENTER,
+                bgcolor=colors["CARD"],
+            )
+        )
+
+    def make_logout_button():
+
+        return ft.IconButton(
+            icon=ft.Icons.LOGOUT,
+            icon_color=ft.Colors.RED_400,
+            icon_size=22,
+            tooltip="Log Out",
+            on_click=open_logout_dialog,
+        )
+
+    # ----------------------------------------------
+    # BRAND (logo beside the app name)
+    # ----------------------------------------------
+
+    def make_brand(name_size, logo_size):
+
+        colors = theme.get_colors()
+
+        logo_file = (
+            "logo.png"
+            if theme.current_theme == "dark"
+            else "logo_light.png"
+        )
+
+        return ft.Column(
+            controls=[
+                ft.Row(
+                    controls=[
+                        ft.Image(
+                            src=logo_file,
+                            width=logo_size,
+                            height=logo_size,
+                            fit=ft.BoxFit.CONTAIN,
+                        ),
+                        ft.Text(
+                            APP_NAME,
+                            size=name_size,
+                            weight=ft.FontWeight.BOLD,
+                            color=colors["GREEN"],
+                        ),
+                    ],
+                    spacing=10,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+
+                ft.Text(
+                    APP_TAGLINE,
+                    size=10,
+                    color=colors["MUTED"],
+                    weight=ft.FontWeight.W_500,
+                ),
+            ],
+            spacing=2,
+            tight=True,
+        )
+
+    # ----------------------------------------------
     # MOBILE AND TABLET HEADER
     # ----------------------------------------------
 
@@ -177,29 +270,12 @@ def main(page: ft.Page):
 
         mobile_header.content = ft.Row(
             controls=[
-                ft.Column(
-                    controls=[
-                        ft.Text(
-                            APP_NAME,
-                            size=21,
-                            weight=ft.FontWeight.BOLD,
-                            color=colors["GREEN"],
-                        ),
-
-                        ft.Text(
-                            APP_TAGLINE,
-                            size=10,
-                            color=colors["MUTED"],
-                            weight=ft.FontWeight.W_500,
-                        ),
-                    ],
-                    spacing=1,
-                    tight=True,
-                ),
+                make_brand(name_size=21, logo_size=34),
 
                 ft.Container(expand=True),
 
                 make_theme_button(),
+                make_logout_button(),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -245,6 +321,7 @@ def main(page: ft.Page):
                         controls=[
                             ft.Container(expand=True),
                             theme_button,
+                            make_logout_button(),
                         ],
                         alignment=ft.MainAxisAlignment.END,
                         visible=not is_mobile,
@@ -328,24 +405,7 @@ def main(page: ft.Page):
                         top=8,
                         bottom=8,
                     ),
-                    content=ft.Column(
-                        controls=[
-                            ft.Text(
-                                APP_NAME,
-                                size=23,
-                                weight=ft.FontWeight.BOLD,
-                                color=colors["GREEN"],
-                            ),
-
-                            ft.Text(
-                                APP_TAGLINE,
-                                size=10,
-                                color=colors["MUTED"],
-                                weight=ft.FontWeight.W_500,
-                            ),
-                        ],
-                        spacing=4,
-                    ),
+                    content=make_brand(name_size=23, logo_size=38),
                 ),
 
                 ft.Divider(

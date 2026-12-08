@@ -1,4 +1,3 @@
-
 import flet as ft
 from app import theme
 from database import get_user, get_user_sports, save_user_profile
