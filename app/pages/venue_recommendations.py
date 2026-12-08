@@ -3,13 +3,7 @@ import flet as ft
 import flet_map as ftm
 
 from app import theme
-<<<<<<< HEAD
 from database import add_venue, get_or_create_sport
-=======
-from database import get_or_create_sport
-from app.repositories.venue_repository import submit_venue
-from municipality_centers import pin_for
->>>>>>> 5f8cddc175f3455abe4a26315e370ec5f4dac39b
 
 
 def build():
