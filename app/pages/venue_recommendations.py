@@ -451,16 +451,11 @@ def build():
                 address=address.value.strip(),
                 municipality=municipality.value,
                 description=description.value.strip(),
-<<<<<<< HEAD
 
                 latitude=selected_location["latitude"],
                 longitude=selected_location["longitude"],
 
                 status="approved",
-=======
-                latitude=lat,
-                longitude=lon,
->>>>>>> 5f8cddc175f3455abe4a26315e370ec5f4dac39b
             )
 
         except (ValueError, PermissionError) as err:
