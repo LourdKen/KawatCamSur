@@ -5,10 +5,12 @@ from app import theme
 from app.auth import require_current_admin
 from database import (
     list_users,
-    get_login_records,
+    get_audit_records,
     list_password_reset_requests,
     approve_password_reset,
     reject_password_reset,
+    set_user_active,
+    set_user_role,
 )
 
 
@@ -23,6 +25,54 @@ def build(page):
         spacing=15,
         scroll=ft.ScrollMode.AUTO,
         expand=True,
+    )
+
+    user_search = ft.TextField(
+        label="Search users",
+        hint_text="Name, username, or email",
+        prefix_icon=ft.Icons.SEARCH,
+        width=340,
+        on_change=lambda e: refresh(),
+    )
+
+    role_filter = ft.Dropdown(
+        label="Role",
+        value="All",
+        options=[
+            ft.dropdown.Option("All"),
+            ft.dropdown.Option("admin"),
+            ft.dropdown.Option("user"),
+        ],
+        width=180,
+        on_select=lambda e: refresh(),
+    )
+
+    status_filter = ft.Dropdown(
+        label="Account Status",
+        value="All",
+        options=[
+            ft.dropdown.Option("All"),
+            ft.dropdown.Option("Active"),
+            ft.dropdown.Option("Inactive"),
+        ],
+        width=200,
+        on_select=lambda e: refresh(),
+    )
+
+    audit_search = ft.TextField(
+        label="Search audit history",
+        hint_text="Action, actor, account, or details",
+        prefix_icon=ft.Icons.SEARCH,
+        width=340,
+        on_change=lambda e: refresh(),
+    )
+
+    audit_filter = ft.Dropdown(
+        label="Event Type",
+        value="All",
+        options=[ft.dropdown.Option("All")],
+        width=220,
+        on_select=lambda e: refresh(),
     )
 
     def show_message(title, message):
@@ -76,6 +126,90 @@ def build(page):
             ),
         )
 
+    def confirm_user_status(user_id, username, activate):
+        action = "activate" if activate else "deactivate"
+
+        def apply_change(e):
+            page.pop_dialog()
+            try:
+                require_current_admin(page)
+                set_user_active(
+                    user_id,
+                    activate,
+                    page.data["user"]["user_id"],
+                )
+                refresh()
+                show_message(
+                    "Account Updated",
+                    f"{username} has been {action}d successfully.",
+                )
+            except (ValueError, PermissionError) as ex:
+                show_message("Unable to Update Account", str(ex))
+                refresh()
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Confirm Account Status Change"),
+                content=ft.Text(
+                    f"Are you sure you want to {action} the account "
+                    f"'{username}'?"
+                ),
+                actions=[
+                    ft.TextButton(
+                        "Cancel",
+                        on_click=lambda e: page.pop_dialog(),
+                    ),
+                    ft.TextButton(
+                        "Confirm",
+                        on_click=apply_change,
+                    ),
+                ],
+            )
+        )
+
+    def confirm_user_role(user_id, username, new_role):
+        action = "promote" if new_role == "admin" else "demote"
+
+        def apply_change(e):
+            page.pop_dialog()
+            try:
+                require_current_admin(page)
+                set_user_role(
+                    user_id,
+                    new_role,
+                    page.data["user"]["user_id"],
+                )
+                refresh()
+                show_message(
+                    "Role Updated",
+                    f"{username} has been assigned the {new_role} role.",
+                )
+            except (ValueError, PermissionError) as ex:
+                show_message("Unable to Update Role", str(ex))
+                refresh()
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Confirm Role Change"),
+                content=ft.Text(
+                    f"Are you sure you want to {action} "
+                    f"'{username}' to {new_role}?"
+                ),
+                actions=[
+                    ft.TextButton(
+                        "Cancel",
+                        on_click=lambda e: page.pop_dialog(),
+                    ),
+                    ft.TextButton(
+                        "Confirm",
+                        on_click=apply_change,
+                    ),
+                ],
+            )
+        )
+
     def refresh():
         try:
             require_current_admin(page)
@@ -84,13 +218,21 @@ def build(page):
             requests = list_password_reset_requests(
                 page.data["user"]["user_id"]
             )
-            records = get_login_records(
+            records = get_audit_records(
                 page.data["user"]["user_id"]
             )
 
             pending_count = sum(
                 1 for item in requests
                 if item["status"] == "pending"
+            )
+
+            active_count = sum(
+                1 for user in users if user["is_active"]
+            )
+            inactive_count = len(users) - active_count
+            admin_count = sum(
+                1 for user in users if user["role"] == "admin"
             )
 
             content.controls = [
@@ -100,21 +242,76 @@ def build(page):
                     "Manage accounts, password recovery, and system activity.",
                 ),
 
+                section_title(
+                    "Dashboard Statistics",
+                    "Overview of registered accounts and recovery requests.",
+                ),
+
                 ft.Row(
                     controls=[
-                        ft.Text(
-                            f"Registered Users: {len(users)}",
-                            color=colors["GREEN"],
-                            weight=ft.FontWeight.BOLD,
+                        ft.Container(
+                            width=180,
+                            content=make_card([
+                                ft.Text("Total Users", color=colors["MUTED"]),
+                                ft.Text(
+                                    str(len(users)),
+                                    size=26,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=colors["GREEN"],
+                                ),
+                            ]),
                         ),
-                        ft.Text(
-                            f"Pending Recovery Requests: {pending_count}",
-                            color=colors["GREEN"],
-                            weight=ft.FontWeight.BOLD,
+                        ft.Container(
+                            width=180,
+                            content=make_card([
+                                ft.Text("Active Users", color=colors["MUTED"]),
+                                ft.Text(
+                                    str(active_count),
+                                    size=26,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=colors["GREEN"],
+                                ),
+                            ]),
+                        ),
+                        ft.Container(
+                            width=180,
+                            content=make_card([
+                                ft.Text("Inactive Users", color=colors["MUTED"]),
+                                ft.Text(
+                                    str(inactive_count),
+                                    size=26,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=colors["WHITE"],
+                                ),
+                            ]),
+                        ),
+                        ft.Container(
+                            width=180,
+                            content=make_card([
+                                ft.Text("Administrators", color=colors["MUTED"]),
+                                ft.Text(
+                                    str(admin_count),
+                                    size=26,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=colors["GREEN"],
+                                ),
+                            ]),
+                        ),
+                        ft.Container(
+                            width=180,
+                            content=make_card([
+                                ft.Text("Pending Recovery", color=colors["MUTED"]),
+                                ft.Text(
+                                    str(pending_count),
+                                    size=26,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=colors["GREEN"],
+                                ),
+                            ]),
                         ),
                     ],
                     wrap=True,
-                    spacing=20,
+                    spacing=10,
                 ),
 
                 # USER MANAGEMENT
@@ -124,8 +321,70 @@ def build(page):
                 ),
             ]
 
-            if users:
-                for user in users:
+            content.controls.append(
+                ft.Row(
+                    controls=[
+                        user_search,
+                        role_filter,
+                        status_filter,
+                    ],
+                    wrap=True,
+                    spacing=10,
+                )
+            )
+
+            def reset_user_filters(e):
+                user_search.value = ""
+                role_filter.value = "All"
+                status_filter.value = "All"
+                refresh()
+
+            content.controls.append(
+                ft.TextButton(
+                    "Reset Filters",
+                    on_click=reset_user_filters,
+                )
+            )
+
+            search_term = (user_search.value or "").strip().casefold()
+            selected_role = role_filter.value or "All"
+            selected_status = status_filter.value or "All"
+
+            filtered_users = [
+                user for user in users
+                if (
+                    not search_term
+                    or search_term in (user["full_name"] or "").casefold()
+                    or search_term in (user["username"] or "").casefold()
+                    or search_term in (user["email"] or "").casefold()
+                )
+                and (
+                    selected_role == "All"
+                    or user["role"] == selected_role
+                )
+                and (
+                    selected_status == "All"
+                    or (
+                        selected_status == "Active"
+                        and bool(user["is_active"])
+                    )
+                    or (
+                        selected_status == "Inactive"
+                        and not bool(user["is_active"])
+                    )
+                )
+            ]
+
+            content.controls.append(
+                ft.Text(
+                    f"Showing {len(filtered_users)} of {len(users)} users",
+                    color=colors["MUTED"],
+                    size=12,
+                )
+            )
+
+            if filtered_users:
+                for user in filtered_users:
                     content.controls.append(
                         make_card([
                             ft.Text(
@@ -145,8 +404,43 @@ def build(page):
                                 f"Role: {user['role']}",
                                 color=colors["GREEN"],
                             ),
+                            ft.Text(
+                                "Account Status: "
+                                + ("ACTIVE" if user["is_active"] else "INACTIVE"),
+                                color=(
+                                    colors["GREEN"]
+                                    if user["is_active"]
+                                    else colors["MUTED"]
+                                ),
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            ft.Button(
+                                "Deactivate" if user["is_active"] else "Activate",
+                                on_click=lambda e,
+                                    uid=user["user_id"],
+                                    uname=user["username"],
+                                    activate=not bool(user["is_active"]):
+                                        confirm_user_status(uid, uname, activate),
+                            ),
+                            ft.Button(
+                                "Promote to Admin" if user["role"] == "user"
+                                else "Demote to User",
+                                disabled=(
+                                    user["user_id"]
+                                    == page.data["user"]["user_id"]
+                                ),
+                                on_click=lambda e,
+                                    uid=user["user_id"],
+                                    uname=user["username"],
+                                    role=("admin" if user["role"] == "user" else "user"):
+                                        confirm_user_role(uid, uname, role),
+                            ),
                         ])
                     )
+            elif users:
+                content.controls.append(
+                    ft.Text("No users match your search or filters.")
+                )
             else:
                 content.controls.append(
                     ft.Text("No registered users found.")
@@ -288,16 +582,91 @@ def build(page):
                     )
                 )
 
-            # LOGIN HISTORY
+            # AUDIT HISTORY
+            actions = sorted({
+                record["action"] for record in records
+                if record.get("action")
+            })
+
+            audit_filter.options = [
+                ft.dropdown.Option("All")
+            ] + [
+                ft.dropdown.Option(action)
+                for action in actions
+            ]
+
+            if audit_filter.value not in ["All"] + actions:
+                audit_filter.value = "All"
+
+            search_term = (audit_search.value or "").strip().casefold()
+            selected_action = audit_filter.value or "All"
+
+            filtered_records = []
+            for record in records:
+                if (
+                    selected_action != "All"
+                    and record["action"] != selected_action
+                ):
+                    continue
+
+                searchable = " ".join(str(record.get(field) or "") for field in (
+                    "action",
+                    "entity_type",
+                    "entity_id",
+                    "details",
+                    "actor_username",
+                    "actor_email",
+                    "target_username",
+                    "target_email",
+                    "created_at",
+                )).casefold()
+
+                if search_term and search_term not in searchable:
+                    continue
+
+                filtered_records.append(record)
+
             content.controls.extend([
                 section_title(
-                    "Login History",
-                    "Recent registration and login activity.",
-                )
+                    "Audit History",
+                    "Review account, venue, partner, and security-related activity.",
+                ),
+                ft.Row(
+                    controls=[
+                        audit_search,
+                        audit_filter,
+                    ],
+                    wrap=True,
+                    spacing=10,
+                ),
+                ft.Text(
+                    f"Showing {len(filtered_records)} of {len(records)} audit events",
+                    color=colors["MUTED"],
+                    size=12,
+                ),
             ])
 
-            if records:
-                for record in records:
+            if filtered_records:
+                for record in filtered_records:
+                    actor = record.get("actor_username") or "System / Unknown"
+                    target = record.get("target_username")
+
+                    if record.get("entity_type") == "user":
+                        affected = target or (
+                            f"User ID {record['entity_id']}"
+                            if record.get("entity_id") is not None
+                            else "Unknown"
+                        )
+                    elif record.get("entity_type"):
+                        affected = (
+                            f"{record['entity_type'].replace('_', ' ').title()} "
+                            f"ID {record['entity_id']}"
+                            if record.get("entity_id") is not None
+                            else record["entity_type"].replace("_", " ").title()
+                        )
+                    else:
+                        affected = "Not specified"
+
                     content.controls.append(
                         make_card([
                             ft.Text(
@@ -306,12 +675,26 @@ def build(page):
                                 color=colors["WHITE"],
                             ),
                             ft.Text(
-                                f"User: {record['username'] or 'Unknown'}",
+                                f"Actor: {actor}",
                                 color=colors["MUTED"],
                             ),
                             ft.Text(
-                                f"Email: {record['email'] or 'Unknown'}",
+                                f"Actor Email: {record.get('actor_email') or 'Unknown'}",
                                 color=colors["MUTED"],
+                            ),
+                            ft.Text(
+                                f"Affected: {affected}",
+                                color=colors["MUTED"],
+                            ),
+                            ft.Text(
+                                f"Affected Email: {record.get('target_email') or 'Not applicable'}",
+                                color=colors["MUTED"],
+                            ),
+                            ft.Text(
+                                f"Entity: {record.get('entity_type') or 'None'} "
+                                f"| ID: {record.get('entity_id') or 'None'}",
+                                color=colors["MUTED"],
+                                size=11,
                             ),
                             ft.Text(
                                 f"Date: {record['created_at']}",
@@ -319,7 +702,7 @@ def build(page):
                                 size=11,
                             ),
                             ft.Text(
-                                record["details"] or "",
+                                record.get("details") or "No additional details.",
                                 color=colors["MUTED"],
                                 size=11,
                             ),
@@ -328,7 +711,7 @@ def build(page):
             else:
                 content.controls.append(
                     ft.Text(
-                        "No login records found.",
+                        "No audit events match your search or filter.",
                         color=colors["MUTED"],
                     )
                 )

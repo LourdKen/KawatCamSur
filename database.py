@@ -7,6 +7,7 @@ Usage from any page:
 """
 
 import hashlib
+import bcrypt
 import hmac
 import secrets
 import sqlite3
@@ -61,6 +62,13 @@ def init_db(seed_sports: bool = True) -> None:
         if "last_login_at" not in user_cols:
             conn.execute("ALTER TABLE users ADD COLUMN last_login_at TEXT")
 
+        # Add account activation status to older databases
+        user_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
+        if "is_active" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1"
+            )
+
         if seed_sports:
             conn.executemany(
                 "INSERT OR IGNORE INTO sports (name) VALUES (?)",
@@ -71,22 +79,39 @@ def init_db(seed_sports: bool = True) -> None:
 # -----------------------------------------------------
 # Password hashing
 # -----------------------------------------------------
+def _bcrypt_input(password: str) -> bytes:
+    """Pre-hash passwords so bcrypt can safely handle inputs over 72 bytes."""
+    return hashlib.sha256(
+        b"KawatCamSur bcrypt v1:" + password.encode("utf-8")
+    ).digest()
+
+
 def _hash_password(password: str) -> str:
-    salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ITERATIONS
-    ).hex()
-    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt}${digest}"
+    hashed = bcrypt.hashpw(
+        _bcrypt_input(password),
+        bcrypt.gensalt(rounds=12)
+    ).decode("ascii")
+    return f"bcrypt_sha256${hashed}"
 
 
 def _verify_password(password: str, stored: str) -> bool:
     try:
-        _, iterations, salt, digest = stored.split("$")
-        check = hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), salt.encode("utf-8"), int(iterations)
-        ).hex()
-        return hmac.compare_digest(check, digest)
-    except (ValueError, AttributeError):
+        if stored.startswith("bcrypt_sha256$"):
+            hashed = stored.split("$", 1)[1].encode("ascii")
+            return bcrypt.checkpw(_bcrypt_input(password), hashed)
+
+        if stored.startswith("pbkdf2_sha256$"):
+            _, iterations, salt, digest = stored.split("$")
+            check = hashlib.pbkdf2_hmac(
+                "sha256",
+                password.encode("utf-8"),
+                salt.encode("utf-8"),
+                int(iterations)
+            ).hex()
+            return hmac.compare_digest(check, digest)
+
+        return False
+    except (ValueError, TypeError, AttributeError, UnicodeError):
         return False
 
 
@@ -145,10 +170,107 @@ def list_users(acting_user_id):
 
     with get_connection() as conn:
         return [dict(r) for r in conn.execute(
-            "SELECT user_id, username, email, full_name, role, created_at "
+            "SELECT user_id, username, email, full_name, role, "
+            "is_active, created_at "
             "FROM users ORDER BY created_at DESC"
         )]
 
+
+def set_user_active(user_id, is_active, admin_id):
+    """Activate or deactivate an account with administrator safeguards."""
+    require_admin_user(admin_id)
+
+    if is_active not in (0, 1, False, True):
+        raise ValueError("Invalid account status.")
+
+    is_active = int(is_active)
+
+    if user_id == admin_id and not is_active:
+        raise ValueError("You cannot deactivate your own account.")
+
+    with get_connection() as conn:
+        target = conn.execute(
+            "SELECT user_id, role, is_active FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+
+        if target is None:
+            raise ValueError("User account not found.")
+
+        if target["is_active"] == is_active:
+            return True
+
+        if target["role"] == "admin" and not is_active:
+            active_admins = conn.execute(
+                "SELECT COUNT(*) FROM users "
+                "WHERE role = 'admin' AND is_active = 1"
+            ).fetchone()[0]
+
+            if active_admins <= 1:
+                raise ValueError("The last active administrator cannot be deactivated.")
+
+        conn.execute(
+            "UPDATE users SET is_active = ? WHERE user_id = ?",
+            (is_active, user_id),
+        )
+
+    action = "account_activated" if is_active else "account_deactivated"
+    log_event(action, admin_id, "user", user_id)
+    return True
+
+
+
+def set_user_role(user_id, new_role, admin_id):
+    """Change a user's role with administrator safeguards."""
+    require_admin_user(admin_id)
+
+    if new_role not in ("admin", "user"):
+        raise ValueError("Invalid user role.")
+
+    if user_id == admin_id and new_role != "admin":
+        raise ValueError("You cannot demote your own account.")
+
+    with get_connection() as conn:
+        target = conn.execute(
+            "SELECT user_id, role, is_active FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+
+        if target is None:
+            raise ValueError("User account not found.")
+
+        if target["role"] == new_role:
+            return True
+
+        if (
+            target["role"] == "admin"
+            and new_role == "user"
+            and target["is_active"] == 1
+        ):
+            active_admins = conn.execute(
+                "SELECT COUNT(*) FROM users "
+                "WHERE role = 'admin' AND is_active = 1"
+            ).fetchone()[0]
+
+            if active_admins <= 1:
+                raise ValueError(
+                    "The last active administrator cannot be demoted."
+                )
+
+        conn.execute(
+            "UPDATE users SET role = ? WHERE user_id = ?",
+            (new_role, user_id),
+        )
+
+    log_event(
+        "user_role_changed",
+        admin_id,
+        "user",
+        user_id,
+        f"New role: {new_role}",
+    )
+
+    return True
 
 def get_login_records(acting_user_id, limit=50):
     """Saved login and signup attempts, newest first. The caller must check permission first."""
@@ -160,6 +282,40 @@ def get_login_records(acting_user_id, limit=50):
             "FROM audit_events e LEFT JOIN users u ON u.user_id = e.user_id "
             "WHERE e.action IN ('register', 'login', 'login_failed') "
             "ORDER BY e.event_id DESC LIMIT ?",
+            (limit,),
+        )]
+
+
+def get_audit_records(acting_user_id, limit=100):
+    """Return all audit events. Administrator access is required."""
+    require_admin_user(acting_user_id)
+
+    limit = max(1, min(int(limit), 500))
+
+    with get_connection() as conn:
+        return [dict(r) for r in conn.execute(
+            """
+            SELECT
+                e.event_id,
+                e.user_id,
+                e.action,
+                e.entity_type,
+                e.entity_id,
+                e.details,
+                e.created_at,
+                actor.username AS actor_username,
+                actor.email AS actor_email,
+                target.username AS target_username,
+                target.email AS target_email
+            FROM audit_events e
+            LEFT JOIN users actor
+                ON actor.user_id = e.user_id
+            LEFT JOIN users target
+                ON e.entity_type = 'user'
+                AND target.user_id = e.entity_id
+            ORDER BY e.event_id DESC
+            LIMIT ?
+            """,
             (limit,),
         )]
 
@@ -189,19 +345,42 @@ def register_user(username, email, password, full_name, municipality=None) -> in
 
 
 def authenticate_user(username_or_email, password):
-    """Return the user as a dict (no password hash) if the login is valid, else None."""
+    """Authenticate users and upgrade legacy PBKDF2 hashes to bcrypt."""
     ident = username_or_email.strip()
+
     with get_connection() as conn:
         row = conn.execute(
             "SELECT * FROM users WHERE username = ? OR email = ?",
             (ident, ident.lower()),
         ).fetchone()
-    if row and _verify_password(password, row["password_hash"]):
-        log_event("login", row["user_id"], "user", row["user_id"])
-        user = dict(row)
-        user.pop("password_hash")
+
+        if (
+            row
+            and row["is_active"] == 1
+            and _verify_password(password, row["password_hash"])
+        ):
+            old_hash = row["password_hash"]
+
+            if old_hash.startswith("pbkdf2_sha256$"):
+                new_hash = _hash_password(password)
+                conn.execute(
+                    "UPDATE users SET password_hash = ? "
+                    "WHERE user_id = ? AND password_hash = ?",
+                    (new_hash, row["user_id"], old_hash),
+                )
+
+            user = dict(row)
+            user.pop("password_hash")
+            user_id = row["user_id"]
+        else:
+            user = None
+            user_id = row["user_id"] if row else None
+
+    if user is not None:
+        log_event("login", user_id, "user", user_id)
         return user
-    log_event("login_failed", row["user_id"] if row else None, details=f"identifier: {ident}")
+
+    log_event("login_failed", user_id, details=f"identifier: {ident}")
     return None
 
 
@@ -246,7 +425,8 @@ def list_inactive_players(days=INACTIVE_DAYS, admin_id=None):
 def get_user(user_id):
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT user_id, username, email, full_name, municipality, bio, role, created_at "
+            "SELECT user_id, username, email, full_name, municipality, bio, "
+            "role, created_at, is_active "
             "FROM users WHERE user_id = ?",
             (user_id,),
         ).fetchone()
