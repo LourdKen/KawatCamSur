@@ -1,18 +1,12 @@
 
 import flet as ft
 from app import theme
-from database import list_partner_profiles
-
-
-# =====================================
-# SAMPLE PLAYER DATA
-# =====================================
-
-PLAYERS = [
-    {"name": "Alex Reyes", "sport": "Basketball", "skill": "Intermediate", "location": "Naga City"},
-    {"name": "Jordan Santos", "sport": "Volleyball", "skill": "Beginner", "location": "Pili"},
-    {"name": "Chris Mendoza", "sport": "Badminton", "skill": "Advanced", "location": "Iriga City"},
-]
+from database import (
+    get_connection,
+    list_partner_profiles,
+    create_connection_request,
+    respond_to_connection_request,
+)
 
 
 # =====================================
@@ -70,16 +64,19 @@ def build(current_user_id=None):
 
     try:
         profile_rows = list_partner_profiles(current_user_id)
-
-        # Group sports belonging to the same user.
         grouped_players = {}
 
         for row in profile_rows:
 
             player_id = row["user_id"]
 
+            # NEVER DISPLAY THE LOGGED-IN USER
+            if current_user_id is not None and player_id == current_user_id:
+                continue
+
             if player_id not in grouped_players:
                 grouped_players[player_id] = {
+                    "user_id": player_id,
                     "name": row["name"],
                     "location": row["location"] or "Location not provided",
                     "bio": row["bio"] or "",
@@ -88,9 +85,10 @@ def build(current_user_id=None):
                 }
 
             if row["sport"]:
-                grouped_players[player_id]["sports"].append(
-                    row["sport"]
-                )
+                if row["sport"] not in grouped_players[player_id]["sports"]:
+                    grouped_players[player_id]["sports"].append(
+                        row["sport"]
+                    )
 
             if row["skill"]:
                 skill = row["skill"].capitalize()
@@ -98,13 +96,13 @@ def build(current_user_id=None):
                 if skill not in grouped_players[player_id]["skills"]:
                     grouped_players[player_id]["skills"].append(skill)
 
-        # Convert grouped records into player cards.
         for player in grouped_players.values():
 
             if not player["sports"]:
                 continue
 
             registered_players.append({
+                "user_id": player["user_id"],
                 "name": player["name"],
                 "sport": ", ".join(player["sports"]),
                 "sports": player["sports"],
@@ -118,18 +116,7 @@ def build(current_user_id=None):
         print("Unable to load registered players:", error)
         database_error = True
 
-    # Combine database players with the existing samples.
-    players = []
-
-    for player in PLAYERS:
-        players.append({
-            **player,
-            "sports": [player["sport"]],
-            "bio": "",
-            "registered": False,
-        })
-
-    players.extend(registered_players)
+    players = registered_players
 
     # ---------------------------------
     # SEARCH
@@ -173,7 +160,7 @@ def build(current_user_id=None):
     if database_error:
         status_text.value = (
             "Registered players could not be loaded. "
-            "Showing sample players only."
+            "Please check your database connection."
         )
         status_text.color = ft.Colors.RED
 
@@ -194,7 +181,6 @@ def build(current_user_id=None):
         content_padding=12,
         expand=True,
         text_size=13,
-        on_select=lambda e: handle_sport_select(e),
     )
 
     # ---------------------------------
@@ -215,7 +201,6 @@ def build(current_user_id=None):
         content_padding=12,
         expand=True,
         visible=False,
-        on_change=lambda e: refresh_players(e),
     )
 
     # ---------------------------------
@@ -235,7 +220,6 @@ def build(current_user_id=None):
         content_padding=12,
         expand=True,
         text_size=13,
-        on_select=lambda e: refresh_players(e),
     )
 
     # ---------------------------------
@@ -257,8 +241,310 @@ def build(current_user_id=None):
         content_padding=12,
         expand=True,
         text_size=13,
-        on_select=lambda e: refresh_players(e),
     )
+
+    # =================================
+    # CONNECTION STATUS
+    # =================================
+
+    def get_relationship(player_id):
+
+        if current_user_id is None:
+            return "none", None
+
+        if player_id == current_user_id:
+            return "self", None
+
+        conn = get_connection()
+
+        try:
+            row = conn.execute(
+                """
+                SELECT request_id, sender_id, receiver_id, status
+                FROM connection_requests
+                WHERE (
+                    sender_id = ? AND receiver_id = ?
+                )
+                OR (
+                    sender_id = ? AND receiver_id = ?
+                )
+                ORDER BY request_id DESC
+                """,
+                (
+                    current_user_id,
+                    player_id,
+                    player_id,
+                    current_user_id,
+                ),
+            ).fetchall()
+
+            for request in row:
+                if request["status"] == "accepted":
+                    return "connected", request["request_id"]
+
+            for request in row:
+                if (
+                    request["status"] == "pending"
+                    and request["receiver_id"] == current_user_id
+                ):
+                    return "incoming", request["request_id"]
+
+            for request in row:
+                if (
+                    request["status"] == "pending"
+                    and request["sender_id"] == current_user_id
+                ):
+                    return "sent", request["request_id"]
+
+            return "none", None
+
+        finally:
+            conn.close()
+
+    # =================================
+    # PUBLIC PROFILE DIALOG
+    # =================================
+
+    def open_public_profile(player):
+
+        relationship, request_id = get_relationship(
+            player["user_id"]
+        )
+
+        initials = "".join(
+            part[0]
+            for part in player["name"].split()[:2]
+        ).upper()
+
+        def close_profile(e):
+            e.page.pop_dialog()
+
+        def refresh_profile(e=None):
+            page = e.page if e else None
+            if page:
+                page.pop_dialog()
+                refresh_players()
+
+        def send_request(e):
+
+            if current_user_id is None:
+                status_text.value = "Please log in first."
+                status_text.color = ft.Colors.RED
+                e.page.pop_dialog()
+                e.page.update()
+                return
+
+            try:
+                create_connection_request(
+                    current_user_id,
+                    player["user_id"],
+                )
+
+                status_text.value = (
+                    f"Connection request sent to {player['name']}!"
+                )
+                status_text.color = colors["GREEN"]
+
+                refresh_profile(e)
+
+            except (ValueError, PermissionError) as error:
+                status_text.value = str(error)
+                status_text.color = ft.Colors.RED
+                e.page.update()
+
+            except Exception as error:
+                print("Connection request error:", error)
+                status_text.value = "Unable to send request."
+                status_text.color = ft.Colors.RED
+                e.page.update()
+
+        def respond(action, e):
+
+            try:
+                respond_to_connection_request(
+                    authenticated_receiver_id=current_user_id,
+                    request_id=request_id,
+                    decision=action,
+                )
+
+                status_text.value = (
+                    "Connection accepted."
+                    if action == "accepted"
+                    else "Connection request declined."
+                )
+                status_text.color = colors["GREEN"]
+
+                refresh_profile(e)
+
+            except Exception as error:
+                print("Unable to respond to request:", error)
+                status_text.value = "Unable to process request."
+                status_text.color = ft.Colors.RED
+                e.page.update()
+
+        if relationship == "connected":
+            connection_controls = [
+                ft.Text(
+                    "✓ Connected",
+                    color=colors["GREEN"],
+                    weight=ft.FontWeight.BOLD,
+                )
+            ]
+
+        elif relationship == "sent":
+            connection_controls = [
+                ft.Text(
+                    "Request Sent",
+                    color=colors["MUTED"],
+                    weight=ft.FontWeight.BOLD,
+                )
+            ]
+
+        elif relationship == "incoming":
+            connection_controls = [
+                ft.Button(
+                    "Accept",
+                    bgcolor=colors["GREEN"],
+                    color="#0B1120",
+                    on_click=lambda e: respond("accepted", e),
+                ),
+                ft.TextButton(
+                    "Decline",
+                    style=ft.ButtonStyle(
+                        color=ft.Colors.RED_400,
+                    ),
+                    on_click=lambda e: respond("declined", e),
+                ),
+            ]
+
+        else:
+            connection_controls = [
+                ft.Button(
+                    "Connect",
+                    bgcolor=colors["GREEN"],
+                    color="#0B1120",
+                    on_click=send_request,
+                )
+            ]
+
+        profile_dialog = ft.AlertDialog(
+            modal=True,
+
+            title=ft.Text(
+                "Player Profile",
+                color=colors["WHITE"],
+                weight=ft.FontWeight.BOLD,
+            ),
+
+            content=ft.Container(
+                width=380,
+                content=ft.Column(
+                    tight=True,
+                    scroll=ft.ScrollMode.AUTO,
+                    spacing=14,
+                    controls=[
+
+                        ft.Row(
+                            controls=[
+                                ft.Container(
+                                    width=58,
+                                    height=58,
+                                    border_radius=50,
+                                    bgcolor=colors["ACTIVE_BG"],
+                                    alignment=ft.Alignment.CENTER,
+                                    content=ft.Text(
+                                        initials,
+                                        size=20,
+                                        color=colors["GREEN"],
+                                        weight=ft.FontWeight.BOLD,
+                                    ),
+                                ),
+
+                                ft.Column(
+                                    expand=True,
+                                    spacing=4,
+                                    controls=[
+                                        ft.Text(
+                                            player["name"],
+                                            size=18,
+                                            weight=ft.FontWeight.BOLD,
+                                            color=colors["WHITE"],
+                                        ),
+                                        ft.Text(
+                                            "KawatCamSur Player",
+                                            size=12,
+                                            color=colors["MUTED"],
+                                        ),
+                                    ],
+                                ),
+                            ],
+                            spacing=12,
+                        ),
+
+                        ft.Divider(color=colors["BORDER"]),
+
+                        ft.Text(
+                            "Location",
+                            weight=ft.FontWeight.BOLD,
+                            color=colors["WHITE"],
+                        ),
+                        ft.Text(
+                            player["location"],
+                            color=colors["MUTED"],
+                        ),
+
+                        ft.Text(
+                            "Sports",
+                            weight=ft.FontWeight.BOLD,
+                            color=colors["WHITE"],
+                        ),
+                        ft.Text(
+                            player["sport"],
+                            color=colors["GREEN"],
+                        ),
+
+                        ft.Text(
+                            "Skill Level",
+                            weight=ft.FontWeight.BOLD,
+                            color=colors["WHITE"],
+                        ),
+                        ft.Text(
+                            player["skill"],
+                            color=colors["MUTED"],
+                        ),
+
+                        ft.Text(
+                            "About Me",
+                            weight=ft.FontWeight.BOLD,
+                            color=colors["WHITE"],
+                        ),
+                        ft.Text(
+                            player["bio"] or "This player has not added a bio yet.",
+                            color=colors["MUTED"],
+                        ),
+
+                        ft.Divider(color=colors["BORDER"]),
+
+                        ft.Row(
+                            controls=connection_controls,
+                            alignment=ft.MainAxisAlignment.END,
+                            wrap=True,
+                        ),
+                    ],
+                ),
+            ),
+
+            actions=[
+                ft.TextButton(
+                    "Close",
+                    on_click=close_profile,
+                )
+            ],
+
+            bgcolor=colors["CARD"],
+        )
+
+        return profile_dialog
 
     # =================================
     # PLAYER CARD
@@ -271,24 +557,133 @@ def build(current_user_id=None):
             for part in player["name"].split()[:2]
         ).upper()
 
+        relationship, request_id = get_relationship(
+            player["user_id"]
+        )
+
+        def open_profile(e):
+            e.page.show_dialog(
+                open_public_profile(player)
+            )
+            e.page.update()
+
         def connect(e):
 
-            status_text.value = (
-                f"Connection request sent to "
-                f"{player['name']}! (Demo only)"
+            if current_user_id is None:
+                status_text.value = (
+                    "Please log in to send a connection request."
+                )
+                status_text.color = ft.Colors.RED
+                e.page.update()
+                return
+
+            try:
+                create_connection_request(
+                    current_user_id,
+                    player["user_id"],
+                )
+
+                status_text.value = (
+                    f"Connection request sent to {player['name']}!"
+                )
+                status_text.color = colors["GREEN"]
+
+                refresh_players()
+
+            except (ValueError, PermissionError) as error:
+                status_text.value = str(error)
+                status_text.color = ft.Colors.RED
+                e.page.update()
+
+            except Exception as error:
+                print("Connection request error:", error)
+                status_text.value = "Unable to send connection request."
+                status_text.color = ft.Colors.RED
+                e.page.update()
+
+        def respond(action, e):
+
+            try:
+                respond_to_connection_request(
+                    authenticated_receiver_id=current_user_id,
+                    request_id=request_id,
+                    decision=action,
+                )
+
+                status_text.value = (
+                    "Connection accepted."
+                    if action == "accepted"
+                    else "Connection request declined."
+                )
+                status_text.color = colors["GREEN"]
+
+                refresh_players()
+
+            except Exception as error:
+                print("Connection response error:", error)
+                status_text.value = "Unable to process request."
+                status_text.color = ft.Colors.RED
+                e.page.update()
+
+        if relationship == "connected":
+
+            connection_button = ft.TextButton(
+                "✓ Connected",
+                style=ft.ButtonStyle(
+                    color=colors["GREEN"],
+                ),
             )
 
-            e.page.update()
+        elif relationship == "sent":
+
+            connection_button = ft.TextButton(
+                "Request Sent",
+                disabled=True,
+            )
+
+        elif relationship == "incoming":
+
+            connection_button = ft.Row(
+                spacing=3,
+                controls=[
+                    ft.IconButton(
+                        icon=ft.Icons.CHECK,
+                        tooltip="Accept request",
+                        icon_color=colors["GREEN"],
+                        on_click=lambda e: respond("accepted", e),
+                    ),
+                    ft.IconButton(
+                        icon=ft.Icons.CLOSE,
+                        tooltip="Decline request",
+                        icon_color=ft.Colors.RED_400,
+                        on_click=lambda e: respond("declined", e),
+                    ),
+                ],
+            )
+
+        else:
+
+            connection_button = ft.Button(
+                "Connect",
+                on_click=connect,
+                bgcolor=colors["GREEN"],
+                color="#0B1120",
+                style=ft.ButtonStyle(
+                    shape=ft.RoundedRectangleBorder(radius=8),
+                ),
+            )
 
         player_info = ft.Column(
             expand=True,
             spacing=5,
             controls=[
-                ft.Text(
+                ft.TextButton(
                     player["name"],
-                    color=colors["WHITE"],
-                    weight=ft.FontWeight.BOLD,
-                    size=15,
+                    on_click=open_profile,
+                    style=ft.ButtonStyle(
+                        color=colors["WHITE"],
+                        padding=0,
+                    ),
                 ),
 
                 ft.Text(
@@ -335,6 +730,16 @@ def build(current_user_id=None):
                         ),
                     ],
                 ),
+
+                ft.TextButton(
+                    "View Profile",
+                    icon=ft.Icons.PERSON_OUTLINE,
+                    on_click=open_profile,
+                    style=ft.ButtonStyle(
+                        color=colors["GREEN"],
+                        padding=0,
+                    ),
+                ),
             ],
         )
 
@@ -344,20 +749,12 @@ def build(current_user_id=None):
             bgcolor=colors["ACTIVE_BG"],
             border_radius=23,
             alignment=ft.Alignment.CENTER,
+            on_click=open_profile,
+            ink=True,
             content=ft.Text(
                 initials,
                 color=colors["GREEN"],
                 weight=ft.FontWeight.BOLD,
-            ),
-        )
-
-        connect_button = ft.Button(
-            "Connect",
-            on_click=connect,
-            bgcolor=colors["GREEN"],
-            color="#0B1120",
-            style=ft.ButtonStyle(
-                shape=ft.RoundedRectangleBorder(radius=8),
             ),
         )
 
@@ -373,7 +770,7 @@ def build(current_user_id=None):
                 controls=[
                     avatar,
                     player_info,
-                    connect_button,
+                    connection_button,
                 ],
             ),
         )
@@ -407,6 +804,13 @@ def build(current_user_id=None):
         matches = []
 
         for player in players:
+
+            # SECOND SAFEGUARD: NEVER SHOW YOUR OWN PROFILE
+            if (
+                current_user_id is not None
+                and player["user_id"] == current_user_id
+            ):
+                continue
 
             player_sport = player["sport"].lower()
 
@@ -494,7 +898,7 @@ def build(current_user_id=None):
                             ),
 
                             ft.Text(
-                                "Try adjusting your search or filters.",
+                                "No registered players match your search or filters.",
                                 color=colors["MUTED"],
                                 size=12,
                                 text_align=ft.TextAlign.CENTER,
@@ -505,15 +909,20 @@ def build(current_user_id=None):
             )
 
         count_text.value = (
-            f"{len(matches)} players available"
+            f"{len(matches)} registered players available"
         )
 
         if e is not None:
             e.page.update()
 
     # =================================
-    # SPORT SELECTION HANDLER
+    # FILTER HANDLERS
     # =================================
+
+    search_field.on_change = refresh_players
+    other_sport_field.on_change = refresh_players
+    location_dropdown.on_select = refresh_players
+    skill_dropdown.on_select = refresh_players
 
     def handle_sport_select(e):
 
@@ -526,6 +935,8 @@ def build(current_user_id=None):
 
         refresh_players(e)
 
+    sport_dropdown.on_select = handle_sport_select
+
     # =================================
     # RESET FILTERS
     # =================================
@@ -534,18 +945,13 @@ def build(current_user_id=None):
 
         search_field.value = ""
         sport_dropdown.value = "All Sports"
-
         other_sport_field.value = ""
         other_sport_field.visible = False
-
         location_dropdown.value = "All Locations"
         skill_dropdown.value = "All Levels"
-
         status_text.value = ""
 
         refresh_players(e)
-
-    search_field.on_change = refresh_players
 
     # =================================
     # FILTER CARD
@@ -577,7 +983,6 @@ def build(current_user_id=None):
                 ),
 
                 sport_dropdown,
-
                 other_sport_field,
 
                 ft.Text(
@@ -671,7 +1076,6 @@ def build(current_user_id=None):
                 ),
 
                 status_text,
-
                 player_list,
             ],
         ),

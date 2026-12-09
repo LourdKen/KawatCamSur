@@ -1,9 +1,10 @@
-﻿"""
-KawatCamSur - database helper module (SQLite, standard library only).
+﻿
+"""
+KawatCamSur - database helper module (SQLite).
 
-Usage from any page:
-    from database import init_db, authenticate_user, list_venues
-    init_db()   # call once at app startup
+Usage:
+    from database import init_db
+    init_db()
 """
 
 import hashlib
@@ -16,73 +17,125 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "kawatcamsur.db"
 
-# Looks for the schema in these places, in order. Adjust if yours lives elsewhere.
 SCHEMA_CANDIDATES = [
     BASE_DIR / "data" / "schema.sql",
     BASE_DIR / "schema.sql",
 ]
 
 DEFAULT_SPORTS = [
-    "Basketball", "Volleyball", "Badminton", "Football", "Table Tennis",
-    "Tennis", "Swimming", "Running", "Cycling", "Futsal",
+    "Basketball", "Volleyball", "Badminton", "Football",
+    "Table Tennis", "Tennis", "Swimming", "Running",
+    "Cycling", "Futsal",
 ]
 
 PBKDF2_ITERATIONS = 200_000
+INACTIVE_DAYS = 60
 
 
-# -----------------------------------------------------
-# Connection and setup
-# -----------------------------------------------------
+# =====================================================
+# CONNECTION AND DATABASE SETUP
+# =====================================================
+
 def get_connection() -> sqlite3.Connection:
-    """Open a connection with foreign keys on and rows accessible by column name."""
+    """Open a database connection."""
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
-def init_db(seed_sports: bool = True) -> None:
-    """Create all tables (safe to call every startup) and seed the sports list."""
-    schema_file = next((p for p in SCHEMA_CANDIDATES if p.exists()), None)
+def init_db(seed_sports=True) -> None:
+    """Create database tables and update older database columns."""
+
+    schema_file = next(
+        (p for p in SCHEMA_CANDIDATES if p.exists()),
+        None
+    )
+
     if schema_file is None:
         raise FileNotFoundError(
             "schema.sql not found. Looked in: "
             + ", ".join(str(p) for p in SCHEMA_CANDIDATES)
         )
+
     with get_connection() as conn:
-        conn.executescript(schema_file.read_text(encoding="utf-8"))
 
-        # older databases were created before venues had a description
-        cols = [r["name"] for r in conn.execute("PRAGMA table_info(venues)")]
-        if "description" not in cols:
-            conn.execute("ALTER TABLE venues ADD COLUMN description TEXT")
+        conn.executescript(
+            schema_file.read_text(encoding="utf-8")
+        )
 
-        # older databases were created before users had a last-login date
-        user_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
-        if "last_login_at" not in user_cols:
-            conn.execute("ALTER TABLE users ADD COLUMN last_login_at TEXT")
+        # Venue description migration
+        venue_cols = [
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(venues)")
+        ]
 
-        # Add account activation status to older databases
-        user_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
-        if "is_active" not in user_cols:
+        if "description" not in venue_cols:
             conn.execute(
-                "ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1"
+                "ALTER TABLE venues ADD COLUMN description TEXT"
             )
 
+        # User last login migration
+        user_cols = [
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(users)")
+        ]
+
+        if "last_login_at" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN last_login_at TEXT"
+            )
+
+        # Account activation migration
+        user_cols = [
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(users)")
+        ]
+
+        if "is_active" not in user_cols:
+            conn.execute("""
+                ALTER TABLE users
+                ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1
+            """)
+
+        # Connection request notification migrations
+        connection_cols = [
+            r["name"]
+            for r in conn.execute(
+                "PRAGMA table_info(connection_requests)"
+            )
+        ]
+
+        if connection_cols:
+
+            if "is_read" not in connection_cols:
+                conn.execute("""
+                    ALTER TABLE connection_requests
+                    ADD COLUMN is_read INTEGER NOT NULL DEFAULT 0
+                """)
+
+            if "sender_is_read" not in connection_cols:
+                conn.execute("""
+                    ALTER TABLE connection_requests
+                    ADD COLUMN sender_is_read INTEGER NOT NULL DEFAULT 0
+                """)
+
+        # Seed sports
         if seed_sports:
             conn.executemany(
                 "INSERT OR IGNORE INTO sports (name) VALUES (?)",
-                [(s,) for s in DEFAULT_SPORTS],
+                [(sport,) for sport in DEFAULT_SPORTS],
             )
 
 
-# -----------------------------------------------------
-# Password hashing
-# -----------------------------------------------------
+# =====================================================
+# PASSWORD HASHING
+# =====================================================
+
 def _bcrypt_input(password: str) -> bytes:
-    """Pre-hash passwords so bcrypt can safely handle inputs over 72 bytes."""
     return hashlib.sha256(
-        b"KawatCamSur bcrypt v1:" + password.encode("utf-8")
+        b"KawatCamSur bcrypt v1:" +
+        password.encode("utf-8")
     ).digest()
 
 
@@ -91,44 +144,67 @@ def _hash_password(password: str) -> str:
         _bcrypt_input(password),
         bcrypt.gensalt(rounds=12)
     ).decode("ascii")
+
     return f"bcrypt_sha256${hashed}"
 
 
 def _verify_password(password: str, stored: str) -> bool:
+
     try:
         if stored.startswith("bcrypt_sha256$"):
             hashed = stored.split("$", 1)[1].encode("ascii")
-            return bcrypt.checkpw(_bcrypt_input(password), hashed)
+            return bcrypt.checkpw(
+                _bcrypt_input(password),
+                hashed
+            )
 
         if stored.startswith("pbkdf2_sha256$"):
             _, iterations, salt, digest = stored.split("$")
+
             check = hashlib.pbkdf2_hmac(
                 "sha256",
                 password.encode("utf-8"),
                 salt.encode("utf-8"),
                 int(iterations)
             ).hex()
+
             return hmac.compare_digest(check, digest)
 
         return False
-    except (ValueError, TypeError, AttributeError, UnicodeError):
+
+    except (
+        ValueError,
+        TypeError,
+        AttributeError,
+        UnicodeError
+    ):
         return False
 
 
-# -----------------------------------------------------
-# Audit log
-# -----------------------------------------------------
-def log_event(action, user_id=None, entity_type=None, entity_id=None, details=None) -> None:
+# =====================================================
+# AUDIT LOG
+# =====================================================
+
+def log_event(
+    action,
+    user_id=None,
+    entity_type=None,
+    entity_id=None,
+    details=None
+):
     with get_connection() as conn:
         conn.execute(
-            "INSERT INTO audit_events (user_id, action, entity_type, entity_id, details) "
-            "VALUES (?, ?, ?, ?, ?)",
+            """
+            INSERT INTO audit_events
+            (user_id, action, entity_type, entity_id, details)
+            VALUES (?, ?, ?, ?, ?)
+            """,
             (user_id, action, entity_type, entity_id, details),
         )
 
 
 def require_existing_user(user_id):
-    """Raise an error if the user account does not exist."""
+
     if user_id is None:
         raise PermissionError("Authenticated user required.")
 
@@ -145,7 +221,7 @@ def require_existing_user(user_id):
 
 
 def require_admin_user(user_id):
-    """Raise PermissionError unless the user exists and has the admin role."""
+
     if user_id is None:
         raise PermissionError("Administrator access required.")
 
@@ -160,24 +236,35 @@ def require_admin_user(user_id):
 
     return True
 
-# -----------------------------------------------------
-# Admin reports
-# The caller must check the viewer's permission before using these.
-# -----------------------------------------------------
+
+# =====================================================
+# ADMIN REPORTS
+# =====================================================
+
 def list_users(acting_user_id):
-    """List all users. The caller must check permission first."""
+
     require_admin_user(acting_user_id)
 
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT user_id, username, email, full_name, role, "
-            "is_active, created_at "
-            "FROM users ORDER BY created_at DESC"
-        )]
+        return [
+            dict(r)
+            for r in conn.execute("""
+                SELECT
+                    user_id,
+                    username,
+                    email,
+                    full_name,
+                    role,
+                    is_active,
+                    created_at
+                FROM users
+                ORDER BY created_at DESC
+            """)
+        ]
 
 
 def set_user_active(user_id, is_active, admin_id):
-    """Activate or deactivate an account with administrator safeguards."""
+
     require_admin_user(admin_id)
 
     if is_active not in (0, 1, False, True):
@@ -186,11 +273,18 @@ def set_user_active(user_id, is_active, admin_id):
     is_active = int(is_active)
 
     if user_id == admin_id and not is_active:
-        raise ValueError("You cannot deactivate your own account.")
+        raise ValueError(
+            "You cannot deactivate your own account."
+        )
 
     with get_connection() as conn:
+
         target = conn.execute(
-            "SELECT user_id, role, is_active FROM users WHERE user_id = ?",
+            """
+            SELECT user_id, role, is_active
+            FROM users
+            WHERE user_id = ?
+            """,
             (user_id,),
         ).fetchone()
 
@@ -201,27 +295,36 @@ def set_user_active(user_id, is_active, admin_id):
             return True
 
         if target["role"] == "admin" and not is_active:
-            active_admins = conn.execute(
-                "SELECT COUNT(*) FROM users "
-                "WHERE role = 'admin' AND is_active = 1"
-            ).fetchone()[0]
+
+            active_admins = conn.execute("""
+                SELECT COUNT(*)
+                FROM users
+                WHERE role = 'admin' AND is_active = 1
+            """).fetchone()[0]
 
             if active_admins <= 1:
-                raise ValueError("The last active administrator cannot be deactivated.")
+                raise ValueError(
+                    "The last active administrator cannot be deactivated."
+                )
 
         conn.execute(
             "UPDATE users SET is_active = ? WHERE user_id = ?",
             (is_active, user_id),
         )
 
-    action = "account_activated" if is_active else "account_deactivated"
+    action = (
+        "account_activated"
+        if is_active
+        else "account_deactivated"
+    )
+
     log_event(action, admin_id, "user", user_id)
+
     return True
 
 
-
 def set_user_role(user_id, new_role, admin_id):
-    """Change a user's role with administrator safeguards."""
+
     require_admin_user(admin_id)
 
     if new_role not in ("admin", "user"):
@@ -231,8 +334,13 @@ def set_user_role(user_id, new_role, admin_id):
         raise ValueError("You cannot demote your own account.")
 
     with get_connection() as conn:
+
         target = conn.execute(
-            "SELECT user_id, role, is_active FROM users WHERE user_id = ?",
+            """
+            SELECT user_id, role, is_active
+            FROM users
+            WHERE user_id = ?
+            """,
             (user_id,),
         ).fetchone()
 
@@ -247,10 +355,12 @@ def set_user_role(user_id, new_role, admin_id):
             and new_role == "user"
             and target["is_active"] == 1
         ):
-            active_admins = conn.execute(
-                "SELECT COUNT(*) FROM users "
-                "WHERE role = 'admin' AND is_active = 1"
-            ).fetchone()[0]
+
+            active_admins = conn.execute("""
+                SELECT COUNT(*)
+                FROM users
+                WHERE role = 'admin' AND is_active = 1
+            """).fetchone()[0]
 
             if active_admins <= 1:
                 raise ValueError(
@@ -272,85 +382,134 @@ def set_user_role(user_id, new_role, admin_id):
 
     return True
 
+
 def get_login_records(acting_user_id, limit=50):
-    """Saved login and signup attempts, newest first. The caller must check permission first."""
+
     require_admin_user(acting_user_id)
 
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT e.event_id, e.action, e.created_at, e.details, u.username, u.email "
-            "FROM audit_events e LEFT JOIN users u ON u.user_id = e.user_id "
-            "WHERE e.action IN ('register', 'login', 'login_failed') "
-            "ORDER BY e.event_id DESC LIMIT ?",
-            (limit,),
-        )]
+        return [
+            dict(r)
+            for r in conn.execute("""
+                SELECT
+                    e.event_id,
+                    e.action,
+                    e.created_at,
+                    e.details,
+                    u.username,
+                    u.email
+                FROM audit_events e
+                LEFT JOIN users u ON u.user_id = e.user_id
+                WHERE e.action IN (
+                    'register',
+                    'login',
+                    'login_failed'
+                )
+                ORDER BY e.event_id DESC
+                LIMIT ?
+            """, (limit,))
+        ]
 
 
 def get_audit_records(acting_user_id, limit=100):
-    """Return all audit events. Administrator access is required."""
+
     require_admin_user(acting_user_id)
 
-    limit = max(1, min(int(limit), 500))
-
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute(
-            """
-            SELECT
-                e.event_id,
-                e.user_id,
-                e.action,
-                e.entity_type,
-                e.entity_id,
-                e.details,
-                e.created_at,
-                actor.username AS actor_username,
-                actor.email AS actor_email,
-                target.username AS target_username,
-                target.email AS target_email
-            FROM audit_events e
-            LEFT JOIN users actor
-                ON actor.user_id = e.user_id
-            LEFT JOIN users target
-                ON e.entity_type = 'user'
-                AND target.user_id = e.entity_id
-            ORDER BY e.event_id DESC
-            LIMIT ?
-            """,
-            (limit,),
-        )]
+        return [
+            dict(r)
+            for r in conn.execute("""
+                SELECT
+                    e.event_id,
+                    e.user_id,
+                    e.action,
+                    e.entity_type,
+                    e.entity_id,
+                    e.details,
+                    e.created_at,
+                    actor.username AS actor_username,
+                    actor.email AS actor_email,
+                    target.username AS target_username,
+                    target.email AS target_email
+                FROM audit_events e
+                LEFT JOIN users actor
+                    ON actor.user_id = e.user_id
+                LEFT JOIN users target
+                    ON e.entity_type = 'user'
+                    AND target.user_id = e.entity_id
+                ORDER BY e.event_id DESC
+                LIMIT ?
+            """, (limit,))
+        ]
 
 
-# -----------------------------------------------------
-# Users and login
-# -----------------------------------------------------
-def register_user(username, email, password, full_name, municipality=None) -> int:
-    """Create a user. Returns the new user_id. Raises ValueError on bad/duplicate input."""
-    username, email = username.strip(), email.strip().lower()
+# =====================================================
+# USERS AND LOGIN
+# =====================================================
+
+def register_user(
+    username,
+    email,
+    password,
+    full_name,
+    municipality=None
+) -> int:
+
+    username = username.strip()
+    email = email.strip().lower()
+
     if not username or not email or not full_name.strip():
-        raise ValueError("Username, email and full name are required.")
+        raise ValueError(
+            "Username, email and full name are required."
+        )
+
     if len(password) < 8:
-        raise ValueError("Password must be at least 8 characters.")
+        raise ValueError(
+            "Password must be at least 8 characters."
+        )
+
     try:
         with get_connection() as conn:
+
             cur = conn.execute(
-                "INSERT INTO users (username, email, password_hash, full_name, municipality) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (username, email, _hash_password(password), full_name.strip(), municipality),
+                """
+                INSERT INTO users
+                (username, email, password_hash, full_name, municipality)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    username,
+                    email,
+                    _hash_password(password),
+                    full_name.strip(),
+                    municipality,
+                ),
             )
+
             user_id = cur.lastrowid
+
     except sqlite3.IntegrityError:
-        raise ValueError("Username or email is already taken.")
+        raise ValueError(
+            "Username or email is already taken."
+        )
+
     log_event("register", user_id, "user", user_id)
+
     return user_id
 
 
 def authenticate_user(username_or_email, password):
-    """Authenticate users and upgrade legacy PBKDF2 hashes to bcrypt."""
+
     ident = username_or_email.strip()
 
     with get_connection() as conn:
+
         row = conn.execute(
-            "SELECT * FROM users WHERE username = ? OR email = ?",
+            """
+            SELECT *
+            FROM users
+            WHERE username = ? OR email = ?
+            """,
             (ident, ident.lower()),
         ).fetchone()
 
@@ -359,19 +518,28 @@ def authenticate_user(username_or_email, password):
             and row["is_active"] == 1
             and _verify_password(password, row["password_hash"])
         ):
+
             old_hash = row["password_hash"]
 
             if old_hash.startswith("pbkdf2_sha256$"):
+
                 new_hash = _hash_password(password)
+
                 conn.execute(
-                    "UPDATE users SET password_hash = ? "
-                    "WHERE user_id = ? AND password_hash = ?",
+                    """
+                    UPDATE users
+                    SET password_hash = ?
+                    WHERE user_id = ?
+                    AND password_hash = ?
+                    """,
                     (new_hash, row["user_id"], old_hash),
                 )
 
             user = dict(row)
             user.pop("password_hash")
+
             user_id = row["user_id"]
+
         else:
             user = None
             user_id = row["user_id"] if row else None
@@ -380,74 +548,115 @@ def authenticate_user(username_or_email, password):
         log_event("login", user_id, "user", user_id)
         return user
 
-    log_event("login_failed", user_id, details=f"identifier: {ident}")
+    log_event(
+        "login_failed",
+        user_id,
+        details=f"identifier: {ident}"
+    )
+
     return None
 
 
-# -----------------------------------------------------
-# Last login and inactivity
-# These only read and write dates. Who may delete an account is decided by the caller.
-# -----------------------------------------------------
-INACTIVE_DAYS = 60
+# =====================================================
+# LAST LOGIN AND INACTIVITY
+# =====================================================
 
+def touch_last_login(user_id):
 
-def touch_last_login(user_id) -> None:
-    """Record that the user just logged in. Call it after a successful login."""
     with get_connection() as conn:
         conn.execute(
-            "UPDATE users SET last_login_at = datetime('now') WHERE user_id = ?",
+            """
+            UPDATE users
+            SET last_login_at = datetime('now')
+            WHERE user_id = ?
+            """,
             (user_id,),
         )
 
 
-
 def list_inactive_players(days=INACTIVE_DAYS, admin_id=None):
-    """List inactive regular users. Admin access required."""
 
     require_admin_user(admin_id)
 
-    if not isinstance(days, int) or isinstance(days, bool) or days < 0:
-        raise ValueError("Days must be a non-negative integer.")
+    if (
+        not isinstance(days, int)
+        or isinstance(days, bool)
+        or days < 0
+    ):
+        raise ValueError(
+            "Days must be a non-negative integer."
+        )
 
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT user_id, username, full_name, municipality, created_at, last_login_at, "
-            "  CAST(julianday('now') - julianday(COALESCE(last_login_at, created_at)) "
-            "       AS INTEGER) AS days_inactive "
-            "FROM users "
-            "WHERE role = 'user' "
-            "  AND datetime(COALESCE(last_login_at, created_at)) <= datetime('now', ?) "
-            "ORDER BY COALESCE(last_login_at, created_at)",
-            (f"-{days} days",),
-        )]
+        return [
+            dict(r)
+            for r in conn.execute("""
+                SELECT
+                    user_id,
+                    username,
+                    full_name,
+                    municipality,
+                    created_at,
+                    last_login_at,
+                    CAST(
+                        julianday('now') -
+                        julianday(
+                            COALESCE(last_login_at, created_at)
+                        )
+                        AS INTEGER
+                    ) AS days_inactive
+                FROM users
+                WHERE role = 'user'
+                AND datetime(
+                    COALESCE(last_login_at, created_at)
+                ) <= datetime('now', ?)
+                ORDER BY COALESCE(last_login_at, created_at)
+            """, (f"-{days} days",))
+        ]
 
 
 def get_user(user_id):
+
     with get_connection() as conn:
-        row = conn.execute(
-            "SELECT user_id, username, email, full_name, municipality, bio, "
-            "role, created_at, is_active "
-            "FROM users WHERE user_id = ?",
-            (user_id,),
-        ).fetchone()
+        row = conn.execute("""
+            SELECT
+                user_id,
+                username,
+                email,
+                full_name,
+                municipality,
+                bio,
+                role,
+                created_at,
+                is_active
+            FROM users
+            WHERE user_id = ?
+        """, (user_id,)).fetchone()
+
     return dict(row) if row else None
 
 
-# -----------------------------------------------------
-# Sports and preferences
-# -----------------------------------------------------
+# =====================================================
+# SPORTS AND PREFERENCES
+# =====================================================
+
 def list_sports():
+
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute("SELECT * FROM sports ORDER BY name")]
+        return [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM sports ORDER BY name"
+            )
+        ]
 
 
 def set_sport_preference(
     user_id,
     sport_id,
     skill_level="beginner",
-    acting_user_id=None,
-) -> None:
-    """Add or update a sport preference for the authenticated user."""
+    acting_user_id=None
+):
 
     if acting_user_id is None:
         raise PermissionError("Authenticated user required.")
@@ -460,51 +669,121 @@ def set_sport_preference(
     require_existing_user(acting_user_id)
 
     with get_connection() as conn:
-        conn.execute(
-            "INSERT INTO sports_preferences (user_id, sport_id, skill_level) "
-            "VALUES (?, ?, ?) "
-            "ON CONFLICT(user_id, sport_id) "
-            "DO UPDATE SET skill_level = excluded.skill_level",
-            (user_id, sport_id, skill_level),
-        )
+        conn.execute("""
+            INSERT INTO sports_preferences
+            (user_id, sport_id, skill_level)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id, sport_id)
+            DO UPDATE SET skill_level = excluded.skill_level
+        """, (user_id, sport_id, skill_level))
 
 
 def get_user_sports(user_id):
+
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT s.sport_id, s.name, sp.skill_level FROM sports_preferences sp "
-            "JOIN sports s ON s.sport_id = sp.sport_id WHERE sp.user_id = ? ORDER BY s.name",
-            (user_id,),
-        )]
+        return [
+            dict(r)
+            for r in conn.execute("""
+                SELECT
+                    s.sport_id,
+                    s.name,
+                    sp.skill_level
+                FROM sports_preferences sp
+                JOIN sports s
+                    ON s.sport_id = sp.sport_id
+                WHERE sp.user_id = ?
+                ORDER BY s.name
+            """, (user_id,))
+        ]
 
 
-# -----------------------------------------------------
-# Venues and recommendations
-# -----------------------------------------------------
-def get_or_create_sport(name) -> int:
-    """Return the sport_id for a name, creating the sport if it doesn't exist yet."""
+def is_user_profile_complete(user_id):
+    """Check whether the user has completed their profile."""
+
+    if not user_id:
+        return False
+
+    user = get_user(user_id)
+
+    if not user:
+        return False
+
+    sports = get_user_sports(user_id)
+
+    required_fields = [
+        user.get("full_name"),
+        user.get("municipality"),
+    ]
+
+    if not all(
+        isinstance(value, str) and value.strip()
+        for value in required_fields
+    ):
+        return False
+
+    if not sports:
+        return False
+
+    valid_skills = {
+        "beginner",
+        "intermediate",
+        "advanced",
+    }
+
+    has_valid_skill = any(
+        (sport.get("skill_level") or "").lower()
+        in valid_skills
+        for sport in sports
+    )
+
+    return has_valid_skill
+
+
+# =====================================================
+# VENUES AND RECOMMENDATIONS
+# =====================================================
+
+def get_or_create_sport(name):
+
     name = " ".join(name.split())
+
     with get_connection() as conn:
+
         row = conn.execute(
-            "SELECT sport_id FROM sports WHERE name = ? COLLATE NOCASE", (name,)
+            """
+            SELECT sport_id
+            FROM sports
+            WHERE name = ? COLLATE NOCASE
+            """,
+            (name,),
         ).fetchone()
+
         if row:
             return row["sport_id"]
+
         return conn.execute(
-            "INSERT INTO sports (name) VALUES (?)", (name,)
+            "INSERT INTO sports (name) VALUES (?)",
+            (name,),
         ).lastrowid
 
 
-
-def add_venue(name, added_by, sport_ids, address=None, municipality=None,
-              latitude=None, longitude=None, venue_type=None,
-              description=None) -> int:
-    """Submit a new venue for administrator approval."""
+def add_venue(
+    name,
+    added_by,
+    sport_ids,
+    address=None,
+    municipality=None,
+    latitude=None,
+    longitude=None,
+    venue_type=None,
+    description=None
+) -> int:
 
     if not added_by:
         raise PermissionError("Authenticated user required.")
 
     with get_connection() as conn:
+
         row = conn.execute(
             "SELECT user_id FROM users WHERE user_id = ?",
             (added_by,),
@@ -514,17 +793,40 @@ def add_venue(name, added_by, sport_ids, address=None, municipality=None,
             raise PermissionError("User account not found.")
 
         cur = conn.execute(
-            "INSERT INTO venues (name, address, municipality, latitude, longitude, "
-            "venue_type, description, status, added_by) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
-            (name, address, municipality, latitude, longitude, venue_type,
-             description, added_by),
+            """
+            INSERT INTO venues (
+                name,
+                address,
+                municipality,
+                latitude,
+                longitude,
+                venue_type,
+                description,
+                status,
+                added_by
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+            """,
+            (
+                name,
+                address,
+                municipality,
+                latitude,
+                longitude,
+                venue_type,
+                description,
+                added_by,
+            ),
         )
 
         venue_id = cur.lastrowid
 
         conn.executemany(
-            "INSERT OR IGNORE INTO venue_sports (venue_id, sport_id) VALUES (?, ?)",
+            """
+            INSERT OR IGNORE INTO venue_sports
+            (venue_id, sport_id)
+            VALUES (?, ?)
+            """,
             [(venue_id, sid) for sid in sport_ids],
         )
 
@@ -533,8 +835,8 @@ def add_venue(name, added_by, sport_ids, address=None, municipality=None,
     return venue_id
 
 
-def set_venue_status(venue_id, status, admin_id) -> None:
-    """Approve or reject a venue."""
+def set_venue_status(venue_id, status, admin_id):
+
     require_admin_user(admin_id)
 
     if status not in ("pending", "approved", "rejected"):
@@ -546,25 +848,34 @@ def set_venue_status(venue_id, status, admin_id) -> None:
             (status, venue_id),
         )
 
-    log_event(f"venue_{status}", admin_id, "venue", venue_id)
+    log_event(
+        f"venue_{status}",
+        admin_id,
+        "venue",
+        venue_id
+    )
 
 
 def list_pending_venues(admin_id):
-    """Return pending venues to administrators only."""
+
     require_admin_user(admin_id)
-    return list_venues(status="pending", admin_id=admin_id)
+
+    return list_venues(
+        status="pending",
+        admin_id=admin_id
+    )
 
 
-# -----------------------------------------------------
-# Venue edits (name and address)
-# An edit to an APPROVED venue waits in venue_edits, so the approved version
-# stays visible until an admin approves the change.
-# These functions only store and apply edits. The caller must check who is
-# allowed to propose, approve or reject.
-# -----------------------------------------------------
+# =====================================================
+# VENUE EDITS
+# =====================================================
 
-def propose_venue_edit(venue_id, submitted_by, new_name, new_address=None) -> str:
-    """Allow users to edit their own pending venues or propose approved venue edits."""
+def propose_venue_edit(
+    venue_id,
+    submitted_by,
+    new_name,
+    new_address=None
+) -> str:
 
     require_existing_user(submitted_by)
 
@@ -575,8 +886,13 @@ def propose_venue_edit(venue_id, submitted_by, new_name, new_address=None) -> st
         raise ValueError("Venue name is required.")
 
     with get_connection() as conn:
+
         venue = conn.execute(
-            "SELECT status, added_by FROM venues WHERE venue_id = ?",
+            """
+            SELECT status, added_by
+            FROM venues
+            WHERE venue_id = ?
+            """,
             (venue_id,),
         ).fetchone()
 
@@ -584,39 +900,58 @@ def propose_venue_edit(venue_id, submitted_by, new_name, new_address=None) -> st
             raise ValueError("Venue not found.")
 
         if venue["status"] == "rejected":
-            raise ValueError("A rejected venue cannot be edited.")
+            raise ValueError(
+                "A rejected venue cannot be edited."
+            )
 
         if venue["status"] == "pending":
+
             if venue["added_by"] != submitted_by:
                 raise PermissionError(
                     "You can only edit your own pending venue."
                 )
 
             conn.execute(
-                "UPDATE venues SET name = ?, address = ? WHERE venue_id = ?",
+                """
+                UPDATE venues
+                SET name = ?, address = ?
+                WHERE venue_id = ?
+                """,
                 (new_name, new_address, venue_id),
             )
 
             outcome = "updated"
 
         else:
+
             conn.execute(
-                "DELETE FROM venue_edits "
-                "WHERE venue_id = ? AND status = 'pending'",
+                """
+                DELETE FROM venue_edits
+                WHERE venue_id = ?
+                AND status = 'pending'
+                """,
                 (venue_id,),
             )
 
             conn.execute(
-                "INSERT INTO venue_edits "
-                "(venue_id, submitted_by, new_name, new_address) "
-                "VALUES (?, ?, ?, ?)",
-                (venue_id, submitted_by, new_name, new_address),
+                """
+                INSERT INTO venue_edits
+                (venue_id, submitted_by, new_name, new_address)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    venue_id,
+                    submitted_by,
+                    new_name,
+                    new_address,
+                ),
             )
 
             outcome = "pending_edit"
 
     log_event(
-        "venue_updated" if outcome == "updated" else "venue_edit_proposed",
+        "venue_updated" if outcome == "updated"
+        else "venue_edit_proposed",
         submitted_by,
         "venue",
         venue_id,
@@ -626,77 +961,121 @@ def propose_venue_edit(venue_id, submitted_by, new_name, new_address=None) -> st
 
 
 def get_pending_edit(venue_id):
-    """The waiting edit for a venue, or None."""
+
     with get_connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM venue_edits WHERE venue_id = ? AND status = 'pending'",
-            (venue_id,),
-        ).fetchone()
+        row = conn.execute("""
+            SELECT *
+            FROM venue_edits
+            WHERE venue_id = ?
+            AND status = 'pending'
+        """, (venue_id,)).fetchone()
+
     return dict(row) if row else None
 
 
 def list_pending_venue_edits(admin_id):
+
     require_admin_user(admin_id)
+
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT e.edit_id, e.venue_id, e.new_name, e.new_address, e.created_at, "
-            "       v.name AS current_name, v.address AS current_address, "
-            "       u.username AS submitted_by_username "
-            "FROM venue_edits e "
-            "JOIN venues v ON v.venue_id = e.venue_id "
-            "LEFT JOIN users u ON u.user_id = e.submitted_by "
-            "WHERE e.status = 'pending' ORDER BY e.created_at"
-        )]
+        return [
+            dict(r)
+            for r in conn.execute("""
+                SELECT
+                    e.edit_id,
+                    e.venue_id,
+                    e.new_name,
+                    e.new_address,
+                    e.created_at,
+                    v.name AS current_name,
+                    v.address AS current_address,
+                    u.username AS submitted_by_username
+                FROM venue_edits e
+                JOIN venues v
+                    ON v.venue_id = e.venue_id
+                LEFT JOIN users u
+                    ON u.user_id = e.submitted_by
+                WHERE e.status = 'pending'
+                ORDER BY e.created_at
+            """)
+        ]
 
 
-def _review_venue_edit(edit_id, reviewer_id, approve) -> None:
+def _review_venue_edit(edit_id, reviewer_id, approve):
+
     require_admin_user(reviewer_id)
 
     with get_connection() as conn:
-        edit = conn.execute(
-            "SELECT venue_id, new_name, new_address FROM venue_edits "
-            "WHERE edit_id = ? AND status = 'pending'",
-            (edit_id,),
-        ).fetchone()
+
+        edit = conn.execute("""
+            SELECT venue_id, new_name, new_address
+            FROM venue_edits
+            WHERE edit_id = ?
+            AND status = 'pending'
+        """, (edit_id,)).fetchone()
 
         if edit is None:
-            raise ValueError("That edit is not waiting for review.")
-
-        if approve:
-            conn.execute(
-                "UPDATE venues SET name = ?, address = ? WHERE venue_id = ?",
-                (edit["new_name"], edit["new_address"], edit["venue_id"]),
+            raise ValueError(
+                "That edit is not waiting for review."
             )
 
-        conn.execute(
-            "UPDATE venue_edits SET status = ?, reviewed_by = ?, reviewed_at = datetime('now') "
-            "WHERE edit_id = ?",
-            ("approved" if approve else "rejected", reviewer_id, edit_id),
-        )
+        if approve:
+            conn.execute("""
+                UPDATE venues
+                SET name = ?, address = ?
+                WHERE venue_id = ?
+            """, (
+                edit["new_name"],
+                edit["new_address"],
+                edit["venue_id"],
+            ))
+
+        conn.execute("""
+            UPDATE venue_edits
+            SET
+                status = ?,
+                reviewed_by = ?,
+                reviewed_at = datetime('now')
+            WHERE edit_id = ?
+        """, (
+            "approved" if approve else "rejected",
+            reviewer_id,
+            edit_id,
+        ))
 
     log_event(
-        "venue_edit_approved" if approve else "venue_edit_rejected",
-        reviewer_id, "venue", edit["venue_id"],
+        "venue_edit_approved" if approve
+        else "venue_edit_rejected",
+        reviewer_id,
+        "venue",
+        edit["venue_id"],
     )
 
 
-def approve_venue_edit(edit_id, reviewer_id) -> None:
-    """Apply the proposed name and address to the live venue."""
-    _review_venue_edit(edit_id, reviewer_id, approve=True)
+def approve_venue_edit(edit_id, reviewer_id):
+
+    _review_venue_edit(
+        edit_id,
+        reviewer_id,
+        approve=True
+    )
 
 
-def reject_venue_edit(edit_id, reviewer_id) -> None:
-    """Discard the proposed edit; the live venue stays as it was."""
-    _review_venue_edit(edit_id, reviewer_id, approve=False)
+def reject_venue_edit(edit_id, reviewer_id):
+
+    _review_venue_edit(
+        edit_id,
+        reviewer_id,
+        approve=False
+    )
 
 
 def list_venues(
     sport_id=None,
     municipality=None,
     status="approved",
-    admin_id=None,
+    admin_id=None
 ):
-    """List approved venues publicly; restrict other statuses to admins."""
 
     if status not in ("approved", "pending", "rejected"):
         raise ValueError("Invalid venue status.")
@@ -704,21 +1083,39 @@ def list_venues(
     if status != "approved":
         require_admin_user(admin_id)
 
-    sql = (
-        "SELECT v.*, "
-        "  (SELECT GROUP_CONCAT(s.name, ', ') FROM venue_sports vs "
-        "     JOIN sports s ON s.sport_id = vs.sport_id WHERE vs.venue_id = v.venue_id) AS sports, "
-        "  (SELECT ROUND(AVG(rating), 1) FROM venue_recommendations r "
-        "     WHERE r.venue_id = v.venue_id) AS avg_rating, "
-        "  (SELECT COUNT(*) FROM venue_recommendations r "
-        "     WHERE r.venue_id = v.venue_id) AS review_count "
-        "FROM venues v WHERE v.status = ?"
-    )
+    sql = """
+        SELECT
+            v.*,
+            (
+                SELECT GROUP_CONCAT(s.name, ', ')
+                FROM venue_sports vs
+                JOIN sports s ON s.sport_id = vs.sport_id
+                WHERE vs.venue_id = v.venue_id
+            ) AS sports,
+            (
+                SELECT ROUND(AVG(rating), 1)
+                FROM venue_recommendations r
+                WHERE r.venue_id = v.venue_id
+            ) AS avg_rating,
+            (
+                SELECT COUNT(*)
+                FROM venue_recommendations r
+                WHERE r.venue_id = v.venue_id
+            ) AS review_count
+        FROM venues v
+        WHERE v.status = ?
+    """
 
     params = [status]
 
     if sport_id:
-        sql += " AND v.venue_id IN (SELECT venue_id FROM venue_sports WHERE sport_id = ?)"
+        sql += """
+            AND v.venue_id IN (
+                SELECT venue_id
+                FROM venue_sports
+                WHERE sport_id = ?
+            )
+        """
         params.append(sport_id)
 
     if municipality:
@@ -728,7 +1125,10 @@ def list_venues(
     sql += " ORDER BY v.name"
 
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute(sql, params)]
+        return [
+            dict(r)
+            for r in conn.execute(sql, params)
+        ]
 
 
 def add_recommendation(
@@ -736,9 +1136,8 @@ def add_recommendation(
     user_id,
     rating,
     comment=None,
-    acting_user_id=None,
-) -> None:
-    """Rate or review a venue with ownership verification."""
+    acting_user_id=None
+):
 
     if acting_user_id is None:
         raise PermissionError("Authenticated user required.")
@@ -754,34 +1153,42 @@ def add_recommendation(
         raise ValueError("Rating must be an integer.")
 
     if not 1 <= rating <= 5:
-        raise ValueError("Rating must be between 1 and 5.")
+        raise ValueError(
+            "Rating must be between 1 and 5."
+        )
 
     with get_connection() as conn:
-        conn.execute(
-            "INSERT INTO venue_recommendations "
-            "(venue_id, user_id, rating, comment) "
-            "VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(venue_id, user_id) DO UPDATE SET "
-            "rating = excluded.rating, "
-            "comment = excluded.comment, "
-            "created_at = datetime('now')",
-            (venue_id, user_id, rating, comment),
-        )
+        conn.execute("""
+            INSERT INTO venue_recommendations
+            (venue_id, user_id, rating, comment)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(venue_id, user_id)
+            DO UPDATE SET
+                rating = excluded.rating,
+                comment = excluded.comment,
+                created_at = datetime('now')
+        """, (venue_id, user_id, rating, comment))
 
 
 def get_recommendations(venue_id):
+
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT r.*, u.username FROM venue_recommendations r "
-            "JOIN users u ON u.user_id = r.user_id WHERE r.venue_id = ? "
-            "ORDER BY r.created_at DESC",
-            (venue_id,),
-        )]
+        return [
+            dict(r)
+            for r in conn.execute("""
+                SELECT r.*, u.username
+                FROM venue_recommendations r
+                JOIN users u ON u.user_id = r.user_id
+                WHERE r.venue_id = ?
+                ORDER BY r.created_at DESC
+            """, (venue_id,))
+        ]
 
 
-# -----------------------------------------------------
-# Partner posts
-# -----------------------------------------------------
+# =====================================================
+# PARTNER POSTS
+# =====================================================
+
 def create_partner_post(
     requester_id,
     sport_id,
@@ -790,9 +1197,8 @@ def create_partner_post(
     skill_level_wanted="any",
     slots_needed=1,
     description=None,
-    acting_user_id=None,
+    acting_user_id=None
 ) -> int:
-    """Create a partner post with ownership verification."""
 
     if acting_user_id is None:
         raise PermissionError("Authenticated user required.")
@@ -805,21 +1211,27 @@ def create_partner_post(
     require_existing_user(acting_user_id)
 
     with get_connection() as conn:
-        cur = conn.execute(
-            "INSERT INTO partner_posts "
-            "(requester_id, sport_id, venue_id, scheduled_at, "
-            "skill_level_wanted, slots_needed, description) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
+        cur = conn.execute("""
+            INSERT INTO partner_posts (
                 requester_id,
                 sport_id,
                 venue_id,
                 scheduled_at,
                 skill_level_wanted,
                 slots_needed,
-                description,
-            ),
-        )
+                description
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (
+            requester_id,
+            sport_id,
+            venue_id,
+            scheduled_at,
+            skill_level_wanted,
+            slots_needed,
+            description,
+        ))
+
         post_id = cur.lastrowid
 
     log_event(
@@ -833,27 +1245,46 @@ def create_partner_post(
 
 
 def list_open_posts(sport_id=None):
-    sql = (
-        "SELECT p.*, s.name AS sport, u.username AS posted_by, v.name AS venue_name, "
-        "  (SELECT COUNT(*) FROM partner_responses r "
-        "     WHERE r.post_id = p.post_id AND r.status = 'accepted') AS accepted_count "
-        "FROM partner_posts p "
-        "JOIN sports s ON s.sport_id = p.sport_id "
-        "JOIN users u ON u.user_id = p.requester_id "
-        "LEFT JOIN venues v ON v.venue_id = p.venue_id "
-        "WHERE p.status = 'open'"
-    )
+
+    sql = """
+        SELECT
+            p.*,
+            s.name AS sport,
+            u.username AS posted_by,
+            v.name AS venue_name,
+            (
+                SELECT COUNT(*)
+                FROM partner_responses r
+                WHERE r.post_id = p.post_id
+                AND r.status = 'accepted'
+            ) AS accepted_count
+        FROM partner_posts p
+        JOIN sports s ON s.sport_id = p.sport_id
+        JOIN users u ON u.user_id = p.requester_id
+        LEFT JOIN venues v ON v.venue_id = p.venue_id
+        WHERE p.status = 'open'
+    """
+
     params = []
+
     if sport_id:
         sql += " AND p.sport_id = ?"
         params.append(sport_id)
+
     sql += " ORDER BY p.scheduled_at"
+
     with get_connection() as conn:
-        return [dict(r) for r in conn.execute(sql, params)]
+        return [
+            dict(r)
+            for r in conn.execute(sql, params)
+        ]
 
 
-def join_partner_post(post_id, user_id, acting_user_id=None) -> None:
-    """Ask to join a post with user ownership verification."""
+def join_partner_post(
+    post_id,
+    user_id,
+    acting_user_id=None
+):
 
     if acting_user_id is None:
         raise PermissionError("Authenticated user required.")
@@ -866,80 +1297,109 @@ def join_partner_post(post_id, user_id, acting_user_id=None) -> None:
     require_existing_user(acting_user_id)
 
     with get_connection() as conn:
-        post = conn.execute(
-            "SELECT requester_id, status FROM partner_posts WHERE post_id = ?",
-            (post_id,),
-        ).fetchone()
+
+        post = conn.execute("""
+            SELECT requester_id, status
+            FROM partner_posts
+            WHERE post_id = ?
+        """, (post_id,)).fetchone()
 
         if not post or post["status"] != "open":
-            raise ValueError("This post is no longer open.")
+            raise ValueError(
+                "This post is no longer open."
+            )
 
         if post["requester_id"] == user_id:
-            raise ValueError("You can't join your own post.")
+            raise ValueError(
+                "You can't join your own post."
+            )
 
         try:
-            conn.execute(
-                "INSERT INTO partner_responses (post_id, user_id) VALUES (?, ?)",
-                (post_id, user_id),
-            )
-        except sqlite3.IntegrityError:
-            raise ValueError("You already asked to join this post.")
+            conn.execute("""
+                INSERT INTO partner_responses
+                (post_id, user_id)
+                VALUES (?, ?)
+            """, (post_id, user_id))
 
-    log_event("partner_join_requested", user_id, "partner_post", post_id)
+        except sqlite3.IntegrityError:
+            raise ValueError(
+                "You already asked to join this post."
+            )
+
+    log_event(
+        "partner_join_requested",
+        user_id,
+        "partner_post",
+        post_id,
+    )
 
 
 def respond_to_join(
     response_id,
     accept: bool,
     owner_id,
-    acting_user_id=None,
-) -> None:
-    """Allow only the authenticated post owner to respond to join requests."""
+    acting_user_id=None
+):
 
     if acting_user_id is None:
         raise PermissionError("Authenticated user required.")
 
     if acting_user_id != owner_id:
-        raise PermissionError("You can only manage your own posts.")
+        raise PermissionError(
+            "You can only manage your own posts."
+        )
 
     require_existing_user(acting_user_id)
 
     if not isinstance(accept, bool):
-        raise ValueError("Response must be True or False.")
+        raise ValueError(
+            "Response must be True or False."
+        )
 
     with get_connection() as conn:
-        resp = conn.execute(
-            "SELECT r.post_id, p.requester_id, p.slots_needed "
-            "FROM partner_responses r "
-            "JOIN partner_posts p ON p.post_id = r.post_id "
-            "WHERE r.response_id = ?",
-            (response_id,),
-        ).fetchone()
+
+        resp = conn.execute("""
+            SELECT
+                r.post_id,
+                p.requester_id,
+                p.slots_needed
+            FROM partner_responses r
+            JOIN partner_posts p
+                ON p.post_id = r.post_id
+            WHERE r.response_id = ?
+        """, (response_id,)).fetchone()
 
         if not resp:
             raise ValueError("Join request not found.")
 
         if resp["requester_id"] != owner_id:
-            raise PermissionError("Only the post owner can respond.")
+            raise PermissionError(
+                "Only the post owner can respond."
+            )
 
-        new_status = "accepted" if accept else "declined"
-
-        conn.execute(
-            "UPDATE partner_responses SET status = ? WHERE response_id = ?",
-            (new_status, response_id),
+        new_status = (
+            "accepted" if accept else "declined"
         )
 
-        accepted = conn.execute(
-            "SELECT COUNT(*) FROM partner_responses "
-            "WHERE post_id = ? AND status = 'accepted'",
-            (resp["post_id"],),
-        ).fetchone()[0]
+        conn.execute("""
+            UPDATE partner_responses
+            SET status = ?
+            WHERE response_id = ?
+        """, (new_status, response_id))
+
+        accepted = conn.execute("""
+            SELECT COUNT(*)
+            FROM partner_responses
+            WHERE post_id = ?
+            AND status = 'accepted'
+        """, (resp["post_id"],)).fetchone()[0]
 
         if accepted >= resp["slots_needed"]:
-            conn.execute(
-                "UPDATE partner_posts SET status = 'full' WHERE post_id = ?",
-                (resp["post_id"],),
-            )
+            conn.execute("""
+                UPDATE partner_posts
+                SET status = 'full'
+                WHERE post_id = ?
+            """, (resp["post_id"],))
 
     log_event(
         f"partner_join_{new_status}",
@@ -949,7 +1409,9 @@ def respond_to_join(
     )
 
 
-
+# =====================================================
+# USER PROFILE
+# =====================================================
 
 def save_user_profile(
     user_id,
@@ -958,69 +1420,80 @@ def save_user_profile(
     bio,
     sports,
     skill_level,
-    acting_user_id=None,
+    acting_user_id=None
 ):
 
     if not user_id:
-        raise ValueError("A valid user ID is required.")
+        raise ValueError(
+            "A valid user ID is required."
+        )
 
     if acting_user_id is None:
         raise PermissionError("Authenticated user required.")
 
     if acting_user_id != user_id:
-        raise PermissionError("You can only update your own profile.")
+        raise PermissionError(
+            "You can only update your own profile."
+        )
 
     if not full_name or not full_name.strip():
         raise ValueError("Full name is required.")
 
     skill_level = (skill_level or "").strip().lower()
 
-    allowed_skills = ("beginner", "intermediate", "advanced")
+    allowed_skills = (
+        "beginner",
+        "intermediate",
+        "advanced"
+    )
 
     if skill_level not in allowed_skills:
         raise ValueError("Invalid skill level.")
 
-    # Remove empty and duplicate sport names.
     cleaned_sports = []
+
     for sport in sports or []:
+
         sport_name = str(sport).strip()
 
-        if sport_name and sport_name.lower() not in [
-            s.lower() for s in cleaned_sports
-        ]:
+        if (
+            sport_name
+            and sport_name.lower() not in [
+                s.lower() for s in cleaned_sports
+            ]
+        ):
             cleaned_sports.append(sport_name)
 
     conn = get_connection()
 
     try:
-        # Update the user's basic profile information.
-        cursor = conn.execute(
-            """
+
+        cursor = conn.execute("""
             UPDATE users
-            SET full_name = ?,
+            SET
+                full_name = ?,
                 municipality = ?,
                 bio = ?
             WHERE user_id = ?
-            """,
-            (
-                full_name.strip(),
-                municipality.strip() if municipality else None,
-                bio.strip() if bio else None,
-                user_id,
-            ),
-        )
+        """, (
+            full_name.strip(),
+            municipality.strip() if municipality else None,
+            bio.strip() if bio else None,
+            user_id,
+        ))
 
         if cursor.rowcount == 0:
-            raise ValueError("User account was not found.")
+            raise ValueError(
+                "User account was not found."
+            )
 
-        # Replace the user's previous sport preferences.
         conn.execute(
             "DELETE FROM sports_preferences WHERE user_id = ?",
             (user_id,),
         )
 
-        # Save the newly selected sports.
         for sport_name in cleaned_sports:
+
             conn.execute(
                 "INSERT OR IGNORE INTO sports (name) VALUES (?)",
                 (sport_name,),
@@ -1032,14 +1505,15 @@ def save_user_profile(
             ).fetchone()
 
             if sport:
-                conn.execute(
-                    """
+                conn.execute("""
                     INSERT INTO sports_preferences
                     (user_id, sport_id, skill_level)
                     VALUES (?, ?, ?)
-                    """,
-                    (user_id, sport["sport_id"], skill_level),
-                )
+                """, (
+                    user_id,
+                    sport["sport_id"],
+                    skill_level,
+                ))
 
         conn.commit()
         return True
@@ -1053,15 +1527,12 @@ def save_user_profile(
 
 
 def list_partner_profiles(current_user_id=None):
-    """
-    Retrieve registered users and their selected sports.
-    Only authenticated users can access the partner directory.
-    """
 
     require_existing_user(current_user_id)
 
     with get_connection() as conn:
-        query = """
+
+        rows = conn.execute("""
             SELECT
                 users.user_id,
                 users.full_name AS name,
@@ -1076,56 +1547,65 @@ def list_partner_profiles(current_user_id=None):
                 ON sports_preferences.sport_id = sports.sport_id
             WHERE users.role = 'user'
             ORDER BY users.full_name, sports.name
-        """
-
-        rows = conn.execute(query).fetchall()
+        """).fetchall()
 
         return [dict(row) for row in rows]
 
 
-# -----------------------------------------------------
-# Dashboard
-# -----------------------------------------------------
+# =====================================================
+# DASHBOARD
+# =====================================================
+
 def get_dashboard_stats():
+
     with get_connection() as conn:
+
         one = lambda q: conn.execute(q).fetchone()[0]
+
         return {
-            "total_users": one("SELECT COUNT(*) FROM users"),
-            "approved_venues": one("SELECT COUNT(*) FROM venues WHERE status = 'approved'"),
-            "open_posts": one("SELECT COUNT(*) FROM partner_posts WHERE status = 'open'"),
-            "total_reviews": one("SELECT COUNT(*) FROM venue_recommendations"),
+            "total_users": one(
+                "SELECT COUNT(*) FROM users"
+            ),
+            "approved_venues": one(
+                "SELECT COUNT(*) FROM venues WHERE status = 'approved'"
+            ),
+            "open_posts": one(
+                "SELECT COUNT(*) FROM partner_posts WHERE status = 'open'"
+            ),
+            "total_reviews": one(
+                "SELECT COUNT(*) FROM venue_recommendations"
+            ),
         }
 
 
-# -----------------------------------------------------
+# =====================================================
 # ADMIN-ASSISTED PASSWORD RECOVERY
-# -----------------------------------------------------
+# =====================================================
 
 def request_password_reset(email):
-    """
-    Create a pending password reset request.
 
-    Returns True if a request was created, False otherwise.
-    The UI should display a generic message either way.
-    """
     email = (email or "").strip().lower()
 
     if not email:
         return False
 
     with get_connection() as conn:
-        # Expire approved requests whose recovery codes have expired.
-        conn.execute(
-            """
+
+        conn.execute("""
             UPDATE password_reset_requests
-            SET status = 'expired', token_hash = NULL
+            SET
+                status = 'expired',
+                token_hash = NULL
             WHERE status = 'approved'
-              AND expires_at <= datetime('now')
-            """
-        )
+            AND expires_at <= datetime('now')
+        """)
 
         user = conn.execute(
-            "SELECT user_id FROM users WHERE LOWER(email) = ?",
+            """
+            SELECT user_id
+            FROM users
+            WHERE LOWER(email) = ?
+            """,
             (email,),
         ).fetchone()
 
@@ -1133,15 +1613,12 @@ def request_password_reset(email):
             return False
 
         try:
-            conn.execute(
-                """
+            conn.execute("""
                 INSERT INTO password_reset_requests (user_id)
                 VALUES (?)
-                """,
-                (user["user_id"],),
-            )
+            """, (user["user_id"],))
+
         except sqlite3.IntegrityError:
-            # An active request already exists for this account.
             return False
 
         user_id = user["user_id"]
@@ -1157,14 +1634,13 @@ def request_password_reset(email):
 
 
 def list_password_reset_requests(admin_id):
-    """List password reset requests. Admin access required."""
+
     require_admin_user(admin_id)
 
     with get_connection() as conn:
         return [
             dict(row)
-            for row in conn.execute(
-                """
+            for row in conn.execute("""
                 SELECT
                     r.reset_id,
                     r.user_id,
@@ -1178,19 +1654,19 @@ def list_password_reset_requests(admin_id):
                 FROM password_reset_requests r
                 JOIN users u ON u.user_id = r.user_id
                 ORDER BY
-                    CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END,
+                    CASE WHEN r.status = 'pending'
+                        THEN 0 ELSE 1 END,
                     r.requested_at DESC
-                """
-            )
+            """)
         ]
 
 
-def approve_password_reset(reset_id, admin_id, expiry_minutes=15):
-    """
-    Approve a pending request and generate a one-time recovery code.
+def approve_password_reset(
+    reset_id,
+    admin_id,
+    expiry_minutes=15
+):
 
-    The raw code is returned once. Only its SHA-256 hash is stored.
-    """
     require_admin_user(admin_id)
 
     if (
@@ -1198,14 +1674,19 @@ def approve_password_reset(reset_id, admin_id, expiry_minutes=15):
         or isinstance(expiry_minutes, bool)
         or not 5 <= expiry_minutes <= 1440
     ):
-        raise ValueError("Expiry must be between 5 and 1440 minutes.")
+        raise ValueError(
+            "Expiry must be between 5 and 1440 minutes."
+        )
 
     token = secrets.token_urlsafe(32)
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    token_hash = hashlib.sha256(
+        token.encode("utf-8")
+    ).hexdigest()
 
     with get_connection() as conn:
-        result = conn.execute(
-            """
+
+        result = conn.execute("""
             UPDATE password_reset_requests
             SET
                 token_hash = ?,
@@ -1214,29 +1695,24 @@ def approve_password_reset(reset_id, admin_id, expiry_minutes=15):
                 reviewed_at = datetime('now'),
                 expires_at = datetime('now', ?)
             WHERE reset_id = ?
-              AND status = 'pending'
-            """,
-            (
-                token_hash,
-                admin_id,
-                f"+{expiry_minutes} minutes",
-                reset_id,
-            ),
-        )
+            AND status = 'pending'
+        """, (
+            token_hash,
+            admin_id,
+            f"+{expiry_minutes} minutes",
+            reset_id,
+        ))
 
         if result.rowcount != 1:
             raise ValueError(
                 "Request not found or it is no longer pending."
             )
 
-        user_id = conn.execute(
-            """
+        user_id = conn.execute("""
             SELECT user_id
             FROM password_reset_requests
             WHERE reset_id = ?
-            """,
-            (reset_id,),
-        ).fetchone()["user_id"]
+        """, (reset_id,)).fetchone()["user_id"]
 
     log_event(
         "password_reset_approved",
@@ -1250,12 +1726,12 @@ def approve_password_reset(reset_id, admin_id, expiry_minutes=15):
 
 
 def reject_password_reset(reset_id, admin_id):
-    """Reject a pending password reset request."""
+
     require_admin_user(admin_id)
 
     with get_connection() as conn:
-        result = conn.execute(
-            """
+
+        result = conn.execute("""
             UPDATE password_reset_requests
             SET
                 status = 'rejected',
@@ -1263,108 +1739,445 @@ def reject_password_reset(reset_id, admin_id):
                 reviewed_at = datetime('now'),
                 token_hash = NULL
             WHERE reset_id = ?
-              AND status = 'pending'
-            """,
-            (admin_id, reset_id),
-        )
+            AND status = 'pending'
+        """, (admin_id, reset_id))
 
         if result.rowcount != 1:
             raise ValueError(
                 "Request not found or it is no longer pending."
             )
 
-        user_id = conn.execute(
-            """
+        user_id = conn.execute("""
             SELECT user_id
             FROM password_reset_requests
             WHERE reset_id = ?
-            """,
-            (reset_id,),
-        ).fetchone()["user_id"]
+        """, (reset_id,)).fetchone()["user_id"]
 
     log_event(
         "password_reset_rejected",
         admin_id,
         "password_reset",
         reset_id,
-        f"Rejected recovery request for user ID {user_id}.",
     )
 
 
 def complete_password_reset(token, new_password):
-    """
-    Complete a password reset using a valid, unexpired recovery code.
 
-    Returns True on success and False if the code is invalid or expired.
-    """
     if not new_password or len(new_password) < 8:
-        raise ValueError("Password must be at least 8 characters.")
+        raise ValueError(
+            "Password must be at least 8 characters."
+        )
 
     token = (token or "").strip()
 
     if not token:
         return False
 
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    token_hash = hashlib.sha256(
+        token.encode("utf-8")
+    ).hexdigest()
+
     password_hash = _hash_password(new_password)
 
     with get_connection() as conn:
-        request = conn.execute(
-            """
+
+        request = conn.execute("""
             SELECT reset_id, user_id
             FROM password_reset_requests
             WHERE token_hash = ?
-              AND status = 'approved'
-              AND expires_at > datetime('now')
-            """,
-            (token_hash,),
-        ).fetchone()
+            AND status = 'approved'
+            AND expires_at > datetime('now')
+        """, (token_hash,)).fetchone()
 
         if request is None:
             return False
 
-        conn.execute(
-            """
+        conn.execute("""
             UPDATE users
             SET password_hash = ?
             WHERE user_id = ?
-            """,
-            (password_hash, request["user_id"]),
-        )
+        """, (
+            password_hash,
+            request["user_id"],
+        ))
 
-        conn.execute(
-            """
+        conn.execute("""
             UPDATE password_reset_requests
             SET
                 status = 'used',
                 token_hash = NULL,
                 used_at = datetime('now')
             WHERE reset_id = ?
-            """,
-            (request["reset_id"],),
-        )
+        """, (request["reset_id"],))
 
-        conn.execute(
-            """
+        conn.execute("""
             INSERT INTO audit_events
-                (user_id, action, entity_type, entity_id, details)
-            VALUES (?, ?, ?, ?, ?)
-            """,
             (
-                request["user_id"],
-                "password_reset_completed",
-                "user",
-                request["user_id"],
-                "Password successfully reset using an approved recovery code.",
-            ),
-        )
+                user_id,
+                action,
+                entity_type,
+                entity_id,
+                details
+            )
+            VALUES (?, ?, ?, ?, ?)
+        """, (
+            request["user_id"],
+            "password_reset_completed",
+            "user",
+            request["user_id"],
+            "Password successfully reset using an approved recovery code.",
+        ))
 
     return True
 
 
+# =====================================================
+# CONNECTION REQUESTS
+# =====================================================
+
+def create_connection_request(
+    authenticated_sender_id,
+    receiver_id
+):
+    """Create a connection request between two users."""
+
+    if authenticated_sender_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    if receiver_id is None:
+        raise ValueError("Receiver ID is required.")
+
+    if authenticated_sender_id == receiver_id:
+        raise ValueError(
+            "You cannot send a connection request to yourself."
+        )
+
+    require_existing_user(authenticated_sender_id)
+    require_existing_user(receiver_id)
+
+    with get_connection() as conn:
+
+        # Prevent duplicate pending requests.
+        existing = conn.execute("""
+            SELECT request_id
+            FROM connection_requests
+            WHERE sender_id = ?
+            AND receiver_id = ?
+            AND status = 'pending'
+        """, (
+            authenticated_sender_id,
+            receiver_id,
+        )).fetchone()
+
+        if existing:
+            raise ValueError(
+                "You already sent a pending request to this player."
+            )
+
+        # Prevent duplicate reverse pending requests.
+        reverse_pending = conn.execute("""
+            SELECT request_id
+            FROM connection_requests
+            WHERE sender_id = ?
+            AND receiver_id = ?
+            AND status = 'pending'
+        """, (
+            receiver_id,
+            authenticated_sender_id,
+        )).fetchone()
+
+        if reverse_pending:
+            raise ValueError(
+                "This player has already sent you a pending request."
+            )
+
+        # Check existing accepted connections.
+        accepted = conn.execute("""
+            SELECT request_id
+            FROM connection_requests
+            WHERE status = 'accepted'
+            AND (
+                (sender_id = ? AND receiver_id = ?)
+                OR
+                (sender_id = ? AND receiver_id = ?)
+            )
+        """, (
+            authenticated_sender_id,
+            receiver_id,
+            receiver_id,
+            authenticated_sender_id,
+        )).fetchone()
+
+        if accepted:
+            raise ValueError(
+                "You are already connected with this player."
+            )
+
+        cursor = conn.execute("""
+            INSERT INTO connection_requests (
+                sender_id,
+                receiver_id,
+                status,
+                is_read,
+                sender_is_read
+            )
+            VALUES (?, ?, 'pending', 0, 0)
+        """, (
+            authenticated_sender_id,
+            receiver_id,
+        ))
+
+        conn.commit()
+
+        return cursor.lastrowid
+
+
+def list_received_connection_requests(authenticated_user_id):
+    """List connection requests received by a user."""
+
+    if authenticated_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    require_existing_user(authenticated_user_id)
+
+    with get_connection() as conn:
+
+        requests = conn.execute("""
+            SELECT
+                cr.request_id,
+                cr.sender_id,
+                cr.receiver_id,
+                cr.status,
+                cr.created_at,
+                cr.is_read,
+                u.full_name,
+                u.email
+            FROM connection_requests cr
+            JOIN users u
+                ON cr.sender_id = u.user_id
+            WHERE cr.receiver_id = ?
+            ORDER BY cr.created_at DESC
+        """, (authenticated_user_id,)).fetchall()
+
+    return [
+        dict(request)
+        for request in requests
+    ]
+
+
+def respond_to_connection_request(
+    authenticated_receiver_id,
+    request_id,
+    decision
+):
+    """
+    Accept or decline an incoming connection request.
+
+    The sender receives an unread notification.
+    """
+
+    if authenticated_receiver_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    if request_id is None:
+        raise ValueError("Request ID is required.")
+
+    if decision not in ("accepted", "declined"):
+        raise ValueError("Invalid decision.")
+
+    require_existing_user(authenticated_receiver_id)
+
+    conn = get_connection()
+
+    try:
+
+        conn.execute("BEGIN IMMEDIATE")
+
+        request = conn.execute("""
+            SELECT
+                request_id,
+                sender_id,
+                receiver_id,
+                status
+            FROM connection_requests
+            WHERE request_id = ?
+        """, (request_id,)).fetchone()
+
+        if request is None:
+            raise ValueError(
+                "Connection request not found."
+            )
+
+        if request["receiver_id"] != authenticated_receiver_id:
+            raise PermissionError(
+                "You cannot respond to another user's request."
+            )
+
+        if request["status"] != "pending":
+            raise ValueError(
+                "This connection request has already been answered."
+            )
+
+        cursor = conn.execute("""
+            UPDATE connection_requests
+            SET
+                status = ?,
+                is_read = 1,
+                sender_is_read = 0
+            WHERE request_id = ?
+            AND receiver_id = ?
+            AND status = 'pending'
+        """, (
+            decision,
+            request_id,
+            authenticated_receiver_id,
+        ))
+
+        if cursor.rowcount != 1:
+            raise ValueError(
+                "Unable to update connection request."
+            )
+
+        conn.commit()
+
+        return True
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
+
+def mark_connection_requests_read(authenticated_user_id):
+    """Mark incoming connection requests as read."""
+
+    if authenticated_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    require_existing_user(authenticated_user_id)
+
+    with get_connection() as conn:
+
+        cursor = conn.execute("""
+            UPDATE connection_requests
+            SET is_read = 1
+            WHERE receiver_id = ?
+            AND is_read = 0
+        """, (authenticated_user_id,))
+
+        return cursor.rowcount
+
+
+# =====================================================
+# SENDER NOTIFICATIONS
+# =====================================================
+
+def list_sent_connection_updates(authenticated_user_id):
+    """
+    List accepted or declined requests sent by the current user.
+
+    These are notifications for the original sender.
+    """
+
+    if authenticated_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    require_existing_user(authenticated_user_id)
+
+    with get_connection() as conn:
+
+        rows = conn.execute("""
+            SELECT
+                cr.request_id,
+                cr.sender_id,
+                cr.receiver_id,
+                cr.status,
+                cr.created_at,
+                cr.sender_is_read,
+                u.full_name AS receiver_name
+            FROM connection_requests cr
+            JOIN users u
+                ON u.user_id = cr.receiver_id
+            WHERE cr.sender_id = ?
+            AND cr.status IN ('accepted', 'declined')
+            ORDER BY cr.created_at DESC
+        """, (authenticated_user_id,)).fetchall()
+
+    return [
+        dict(row)
+        for row in rows
+    ]
+
+
+def mark_sent_connection_updates_read(authenticated_user_id):
+    """Mark accepted/declined notifications as read by the sender."""
+
+    if authenticated_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    require_existing_user(authenticated_user_id)
+
+    with get_connection() as conn:
+
+        cursor = conn.execute("""
+            UPDATE connection_requests
+            SET sender_is_read = 1
+            WHERE sender_id = ?
+            AND status IN ('accepted', 'declined')
+            AND sender_is_read = 0
+        """, (authenticated_user_id,))
+
+        return cursor.rowcount
+
+
+def get_connection_notification_count(authenticated_user_id):
+    """Count unread incoming and outgoing connection notifications."""
+
+    if authenticated_user_id is None:
+        raise PermissionError("Authenticated user required.")
+
+    require_existing_user(authenticated_user_id)
+
+    with get_connection() as conn:
+
+        received = conn.execute("""
+            SELECT COUNT(*)
+            FROM connection_requests
+            WHERE receiver_id = ?
+            AND status = 'pending'
+            AND is_read = 0
+        """, (authenticated_user_id,)).fetchone()[0]
+
+        sent = conn.execute("""
+            SELECT COUNT(*)
+            FROM connection_requests
+            WHERE sender_id = ?
+            AND status IN ('accepted', 'declined')
+            AND sender_is_read = 0
+        """, (authenticated_user_id,)).fetchone()[0]
+
+    return received + sent
+
+def get_dashboard_data():
+    """
+    Retrieve all database information needed by the dashboard.
+
+    Uses existing functions without changing their behavior.
+    """
+    return {
+        "stats": get_dashboard_stats(),
+        "posts": list_open_posts(),
+        "venues": list_venues(),
+    }
+
+# =====================================================
+# RUN DATABASE SETUP
+# =====================================================
 
 if __name__ == "__main__":
     init_db()
+
     print("Database ready at:", DB_PATH)
     print("Stats:", get_dashboard_stats())
-

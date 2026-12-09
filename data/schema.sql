@@ -223,3 +223,37 @@ WHERE status IN ('pending', 'approved');
 -- Speed up administrator request listings.
 CREATE INDEX IF NOT EXISTS idx_password_reset_status
 ON password_reset_requests(status, requested_at);
+
+-- =========================================
+-- USER CONNECTION REQUESTS
+-- =========================================
+
+CREATE TABLE IF NOT EXISTS connection_requests (
+    request_id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    sender_id INTEGER NOT NULL,
+    receiver_id INTEGER NOT NULL,
+
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'accepted', 'declined')),
+    
+    is_read INTEGER NOT NULL DEFAULT 0,
+
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (sender_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE,
+
+    FOREIGN KEY (receiver_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE,
+
+    CHECK (sender_id != receiver_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_connection_receiver
+ON connection_requests(receiver_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_connection_sender
+ON connection_requests(sender_id, status);

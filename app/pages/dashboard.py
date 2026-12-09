@@ -1,18 +1,16 @@
 
 import flet as ft
 
+from database import get_dashboard_data
+from app import theme
+
 
 # ==================================================
 # KAWATCAMSUR DASHBOARD
 # ==================================================
 
-BG = "#0B1120"
-CARD = "#182235"
-BORDER = "#273449"
-GREEN = "#84CC16"
-WHITE = "#F8FAFC"
-MUTED = "#94A3B8"
-SIDEBAR = "#111C2F"
+def get_theme_colors():
+    return theme.get_colors()
 
 
 # ==================================================
@@ -50,68 +48,13 @@ EVENTS = [
 ]
 
 
-POSTS = [
-    {
-        "organizer": "Naga Sports Club",
-        "category": "Sports Organizer",
-        "time": "2 hours ago",
-        "title": "Join our upcoming basketball community game!",
-        "description": (
-            "We are inviting basketball enthusiasts in Naga City "
-            "to join our friendly community game. Beginners and "
-            "experienced players are welcome!"
-        ),
-        "sport": "Basketball",
-        "icon": ft.Icons.SPORTS_BASKETBALL,
-    },
-    {
-        "organizer": "Bicol Running Community",
-        "category": "Sports Community",
-        "time": "5 hours ago",
-        "title": "Weekend running activity is coming!",
-        "description": (
-            "Let's stay active together! Join our weekend running "
-            "activity and meet other people who share the same "
-            "interest in fitness and sports."
-        ),
-        "sport": "Running",
-        "icon": ft.Icons.DIRECTIONS_RUN,
-    },
-]
-
-
-VENUES = [
-    {
-        "name": "Naga City Sports Complex",
-        "location": "Naga City",
-        "sports": "Basketball, Athletics",
-        "icon": ft.Icons.STADIUM,
-    },
-    {
-        "name": "UNC Sports Gym",
-        "location": "Naga City",
-        "sports": "Volleyball, Basketball",
-        "icon": ft.Icons.SPORTS_VOLLEYBALL,
-    },
-    {
-        "name": "Pili Sports Field",
-        "location": "Pili, Camarines Sur",
-        "sports": "Football, Athletics",
-        "icon": ft.Icons.SPORTS_SOCCER,
-    },
-]
-
-
 # ==================================================
 # HELPER COMPONENTS
 # ==================================================
 
 def section_title(title, subtitle=None, action_text=None, on_action=None):
 
-    colors = {
-        "title": WHITE,
-        "muted": MUTED,
-    }
+    colors = get_theme_colors()
 
     controls = [
         ft.Column(
@@ -120,13 +63,13 @@ def section_title(title, subtitle=None, action_text=None, on_action=None):
                     title,
                     size=19,
                     weight=ft.FontWeight.BOLD,
-                    color=colors["title"],
+                    color=colors["WHITE"],
                 ),
 
                 ft.Text(
                     subtitle,
                     size=11,
-                    color=colors["muted"],
+                    color=colors["MUTED"],
                 ) if subtitle else ft.Container(),
             ],
             spacing=3,
@@ -139,7 +82,7 @@ def section_title(title, subtitle=None, action_text=None, on_action=None):
             ft.TextButton(
                 text=action_text,
                 style=ft.ButtonStyle(
-                    color=GREEN,
+                    color=colors["GREEN"],
                 ),
                 on_click=on_action,
             )
@@ -154,16 +97,18 @@ def section_title(title, subtitle=None, action_text=None, on_action=None):
 
 def stat_card(icon, value, label):
 
+    colors = get_theme_colors()
+
     return ft.Container(
         padding=16,
-        bgcolor=CARD,
-        border=ft.Border.all(1, BORDER),
+        bgcolor=colors["CARD"],
+        border=ft.Border.all(1, colors["BORDER"]),
         border_radius=14,
         content=ft.Column(
             controls=[
                 ft.Icon(
                     icon,
-                    color=GREEN,
+                    color=colors["GREEN"],
                     size=23,
                 ),
 
@@ -171,13 +116,13 @@ def stat_card(icon, value, label):
                     value,
                     size=23,
                     weight=ft.FontWeight.BOLD,
-                    color=WHITE,
+                    color=colors["WHITE"],
                 ),
 
                 ft.Text(
                     label,
                     size=11,
-                    color=MUTED,
+                    color=colors["MUTED"],
                 ),
             ],
             spacing=6,
@@ -188,11 +133,13 @@ def stat_card(icon, value, label):
 
 def event_card(event):
 
+    colors = get_theme_colors()
+
     return ft.Container(
         width=290,
         padding=16,
-        bgcolor=CARD,
-        border=ft.Border.all(1, BORDER),
+        bgcolor=colors["CARD"],
+        border=ft.Border.all(1, colors["BORDER"]),
         border_radius=15,
         content=ft.Column(
             controls=[
@@ -202,11 +149,11 @@ def event_card(event):
                             width=42,
                             height=42,
                             border_radius=11,
-                            bgcolor="#263B24",
+                            bgcolor=colors["ACTIVE_BG"],
                             alignment=ft.Alignment.CENTER,
                             content=ft.Icon(
                                 event["icon"],
-                                color=GREEN,
+                                color=colors["GREEN"],
                                 size=23,
                             ),
                         ),
@@ -216,13 +163,13 @@ def event_card(event):
                                 ft.Text(
                                     event["sport"],
                                     size=11,
-                                    color=GREEN,
+                                    color=colors["GREEN"],
                                     weight=ft.FontWeight.BOLD,
                                 ),
                                 ft.Text(
                                     event["organizer"],
                                     size=10,
-                                    color=MUTED,
+                                    color=colors["MUTED"],
                                 ),
                             ],
                             spacing=3,
@@ -236,11 +183,11 @@ def event_card(event):
                     event["title"],
                     size=15,
                     weight=ft.FontWeight.BOLD,
-                    color=WHITE,
+                    color=colors["WHITE"],
                 ),
 
                 ft.Divider(
-                    color=BORDER,
+                    color=colors["BORDER"],
                     height=10,
                 ),
 
@@ -248,13 +195,13 @@ def event_card(event):
                     controls=[
                         ft.Icon(
                             ft.Icons.CALENDAR_MONTH_OUTLINED,
-                            color=MUTED,
+                            color=colors["MUTED"],
                             size=15,
                         ),
                         ft.Text(
                             event["date"],
                             size=11,
-                            color=MUTED,
+                            color=colors["MUTED"],
                         ),
                     ],
                     spacing=7,
@@ -264,13 +211,13 @@ def event_card(event):
                     controls=[
                         ft.Icon(
                             ft.Icons.ACCESS_TIME,
-                            color=MUTED,
+                            color=colors["MUTED"],
                             size=15,
                         ),
                         ft.Text(
                             event["time"],
                             size=11,
-                            color=MUTED,
+                            color=colors["MUTED"],
                         ),
                     ],
                     spacing=7,
@@ -280,31 +227,29 @@ def event_card(event):
                     controls=[
                         ft.Icon(
                             ft.Icons.LOCATION_ON_OUTLINED,
-                            color=MUTED,
+                            color=colors["MUTED"],
                             size=15,
                         ),
                         ft.Text(
                             event["location"],
                             size=11,
-                            color=MUTED,
+                            color=colors["MUTED"],
                             expand=True,
                         ),
                     ],
                     spacing=7,
                 ),
 
-                ft.Container(
-                    height=5,
-                ),
+                ft.Container(height=5),
 
                 ft.Container(
                     padding=10,
-                    bgcolor="#263B24",
+                    bgcolor=colors["ACTIVE_BG"],
                     border_radius=8,
                     alignment=ft.Alignment.CENTER,
                     content=ft.Text(
                         "Upcoming Event",
-                        color=GREEN,
+                        color=colors["GREEN"],
                         size=11,
                         weight=ft.FontWeight.BOLD,
                     ),
@@ -317,10 +262,12 @@ def event_card(event):
 
 def post_card(post):
 
+    colors = get_theme_colors()
+
     return ft.Container(
         padding=17,
-        bgcolor=CARD,
-        border=ft.Border.all(1, BORDER),
+        bgcolor=colors["CARD"],
+        border=ft.Border.all(1, colors["BORDER"]),
         border_radius=15,
         content=ft.Column(
             controls=[
@@ -330,11 +277,11 @@ def post_card(post):
                             width=42,
                             height=42,
                             border_radius=50,
-                            bgcolor="#263B24",
+                            bgcolor=colors["ACTIVE_BG"],
                             alignment=ft.Alignment.CENTER,
                             content=ft.Icon(
                                 ft.Icons.GROUP_OUTLINED,
-                                color=GREEN,
+                                color=colors["GREEN"],
                                 size=22,
                             ),
                         ),
@@ -343,13 +290,13 @@ def post_card(post):
                             controls=[
                                 ft.Text(
                                     post["organizer"],
-                                    color=WHITE,
+                                    color=colors["WHITE"],
                                     size=13,
                                     weight=ft.FontWeight.BOLD,
                                 ),
                                 ft.Text(
                                     post["category"],
-                                    color=GREEN,
+                                    color=colors["GREEN"],
                                     size=10,
                                 ),
                             ],
@@ -359,7 +306,7 @@ def post_card(post):
 
                         ft.Text(
                             post["time"],
-                            color=MUTED,
+                            color=colors["MUTED"],
                             size=10,
                         ),
                     ],
@@ -368,14 +315,14 @@ def post_card(post):
 
                 ft.Text(
                     post["title"],
-                    color=WHITE,
+                    color=colors["WHITE"],
                     size=15,
                     weight=ft.FontWeight.BOLD,
                 ),
 
                 ft.Text(
                     post["description"],
-                    color=MUTED,
+                    color=colors["MUTED"],
                     size=12,
                 ),
 
@@ -386,11 +333,11 @@ def post_card(post):
                                 horizontal=10,
                                 vertical=5,
                             ),
-                            bgcolor="#263B24",
+                            bgcolor=colors["ACTIVE_BG"],
                             border_radius=20,
                             content=ft.Text(
                                 post["sport"],
-                                color=GREEN,
+                                color=colors["GREEN"],
                                 size=10,
                                 weight=ft.FontWeight.BOLD,
                             ),
@@ -405,29 +352,31 @@ def post_card(post):
 
 def venue_card(venue):
 
+    colors = get_theme_colors()
+
     return ft.Container(
         width=230,
         padding=15,
-        bgcolor=CARD,
-        border=ft.Border.all(1, BORDER),
+        bgcolor=colors["CARD"],
+        border=ft.Border.all(1, colors["BORDER"]),
         border_radius=14,
         content=ft.Column(
             controls=[
                 ft.Container(
                     height=75,
                     border_radius=10,
-                    bgcolor="#263B24",
+                    bgcolor=colors["ACTIVE_BG"],
                     alignment=ft.Alignment.CENTER,
                     content=ft.Icon(
                         venue["icon"],
-                        color=GREEN,
+                        color=colors["GREEN"],
                         size=34,
                     ),
                 ),
 
                 ft.Text(
                     venue["name"],
-                    color=WHITE,
+                    color=colors["WHITE"],
                     size=14,
                     weight=ft.FontWeight.BOLD,
                 ),
@@ -436,12 +385,12 @@ def venue_card(venue):
                     controls=[
                         ft.Icon(
                             ft.Icons.LOCATION_ON_OUTLINED,
-                            color=MUTED,
+                            color=colors["MUTED"],
                             size=14,
                         ),
                         ft.Text(
                             venue["location"],
-                            color=MUTED,
+                            color=colors["MUTED"],
                             size=11,
                         ),
                     ],
@@ -450,7 +399,7 @@ def venue_card(venue):
 
                 ft.Text(
                     venue["sports"],
-                    color=GREEN,
+                    color=colors["GREEN"],
                     size=10,
                 ),
             ],
@@ -470,6 +419,25 @@ def build(
     on_recommend_venue=None,
 ):
 
+    colors = get_theme_colors()
+
+    BG = colors["BG"]
+    CARD = colors["CARD"]
+    BORDER = colors["BORDER"]
+    GREEN = colors["GREEN"]
+    WHITE = colors["WHITE"]
+    MUTED = colors["MUTED"]
+
+    # ----------------------------------------------
+    # DATABASE DATA
+    # ----------------------------------------------
+
+    dashboard_data = get_dashboard_data()
+
+    dashboard_stats = dashboard_data["stats"]
+    database_posts = dashboard_data["posts"]
+    database_venues = dashboard_data["venues"]
+
     current_user = current_user or {}
 
     full_name = (
@@ -487,8 +455,8 @@ def build(
     welcome_banner = ft.Container(
         padding=22,
         border_radius=18,
-        bgcolor="#172B25",
-        border=ft.Border.all(1, "#31523A"),
+        bgcolor=colors["ACTIVE_BG"],
+        border=ft.Border.all(1, BORDER),
         content=ft.Row(
             controls=[
                 ft.Column(
@@ -510,7 +478,7 @@ def build(
                         ft.Text(
                             "Find your game. Find your people.",
                             size=12,
-                            color="#C1D2C5",
+                            color=MUTED,
                         ),
 
                         ft.Container(height=5),
@@ -531,7 +499,7 @@ def build(
                     width=75,
                     height=75,
                     border_radius=18,
-                    bgcolor="#263B24",
+                    bgcolor=colors["CARD"],
                     alignment=ft.Alignment.CENTER,
                     content=ft.Icon(
                         ft.Icons.SPORTS_BASKETBALL,
@@ -554,8 +522,8 @@ def build(
                 col={"xs": 6, "sm": 4, "md": 4},
                 content=stat_card(
                     ft.Icons.GROUP_OUTLINED,
-                    "120+",
-                    "Community Players",
+                    str(dashboard_stats["total_users"]),
+                    "Registered Players",
                 ),
             ),
 
@@ -563,8 +531,8 @@ def build(
                 col={"xs": 6, "sm": 4, "md": 4},
                 content=stat_card(
                     ft.Icons.EVENT_AVAILABLE,
-                    "15+",
-                    "Sports Events",
+                    str(dashboard_stats["open_posts"]),
+                    "Open Partner Posts",
                 ),
             ),
 
@@ -572,8 +540,8 @@ def build(
                 col={"xs": 6, "sm": 4, "md": 4},
                 content=stat_card(
                     ft.Icons.LOCATION_ON_OUTLINED,
-                    "30+",
-                    "Sports Venues",
+                    str(dashboard_stats["approved_venues"]),
+                    "Approved Sports Venues",
                 ),
             ),
         ],
@@ -736,10 +704,31 @@ def build(
     # COMMUNITY POSTS
     # ----------------------------------------------
 
+    database_post_cards = []
+
+    for post in database_posts:
+        database_post_cards.append(
+            post_card({
+                "organizer": post.get("posted_by") or "KawatCamSur Member",
+                "category": "Community Post",
+                "time": post.get("scheduled_at") or "Schedule not specified",
+                "title": f"Looking for {post.get('sport') or 'sports'} partners",
+                "description": (
+                    post.get("description")
+                    or "Looking for fellow players to join this activity."
+                ),
+                "sport": post.get("sport") or "Sports",
+                "icon": ft.Icons.GROUP_OUTLINED,
+            })
+        )
+
     community_posts = ft.Column(
-        controls=[
-            post_card(post)
-            for post in POSTS
+        controls=database_post_cards if database_post_cards else [
+            ft.Text(
+                "No open partner posts yet.",
+                color=MUTED,
+                size=12,
+            )
         ],
         spacing=12,
     )
@@ -761,10 +750,31 @@ def build(
     # FEATURED VENUES
     # ----------------------------------------------
 
+    database_venue_cards = []
+
+    for venue in database_venues:
+        database_venue_cards.append(
+            venue_card({
+                "name": venue.get("name") or "Unnamed Venue",
+                "location": (
+                    venue.get("municipality")
+                    or "Location not specified"
+                ),
+                "sports": (
+                    venue.get("sports")
+                    or "Sports not specified"
+                ),
+                "icon": ft.Icons.STADIUM,
+            })
+        )
+
     featured_venues = ft.Row(
-        controls=[
-            venue_card(venue)
-            for venue in VENUES
+        controls=database_venue_cards if database_venue_cards else [
+            ft.Text(
+                "No approved venues available yet.",
+                color=MUTED,
+                size=12,
+            )
         ],
         spacing=12,
         scroll=ft.ScrollMode.AUTO,
