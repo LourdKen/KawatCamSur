@@ -430,35 +430,66 @@ def get_login_records(acting_user_id, limit=50):
         ]
 
 
-def get_audit_records(acting_user_id, limit=100):
+def get_audit_records(acting_user_id, limit=100, account_id=None):
 
     require_admin_user(acting_user_id)
+
+    if account_id is not None:
+        if (
+            not isinstance(account_id, int)
+            or isinstance(account_id, bool)
+            or account_id <= 0
+        ):
+            raise ValueError("Invalid account ID.")
+
+    if limit is not None:
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or limit <= 0
+        ):
+            raise ValueError("Limit must be a positive integer or None.")
+
+    query = """
+        SELECT
+            e.event_id,
+            e.user_id,
+            e.action,
+            e.entity_type,
+            e.entity_id,
+            e.details,
+            e.created_at,
+            actor.username AS actor_username,
+            actor.email AS actor_email,
+            target.username AS target_username,
+            target.email AS target_email
+        FROM audit_events e
+        LEFT JOIN users actor
+            ON actor.user_id = e.user_id
+        LEFT JOIN users target
+            ON e.entity_type = 'user'
+            AND target.user_id = e.entity_id
+    """
+
+    params = []
+
+    if account_id is not None:
+        query += """
+            WHERE e.user_id = ?
+               OR (e.entity_type = 'user' AND e.entity_id = ?)
+        """
+        params.extend([account_id, account_id])
+
+    query += " ORDER BY e.event_id DESC"
+
+    if limit is not None:
+        query += " LIMIT ?"
+        params.append(limit)
 
     with get_connection() as conn:
         return [
             dict(r)
-            for r in conn.execute("""
-                SELECT
-                    e.event_id,
-                    e.user_id,
-                    e.action,
-                    e.entity_type,
-                    e.entity_id,
-                    e.details,
-                    e.created_at,
-                    actor.username AS actor_username,
-                    actor.email AS actor_email,
-                    target.username AS target_username,
-                    target.email AS target_email
-                FROM audit_events e
-                LEFT JOIN users actor
-                    ON actor.user_id = e.user_id
-                LEFT JOIN users target
-                    ON e.entity_type = 'user'
-                    AND target.user_id = e.entity_id
-                ORDER BY e.event_id DESC
-                LIMIT ?
-            """, (limit,))
+            for r in conn.execute(query, params)
         ]
 
 
