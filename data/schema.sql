@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS users (
     role           TEXT    NOT NULL DEFAULT 'user'
                    CHECK (role IN ('user', 'admin', 'auditor', 'sports_organizer')),
     created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
-    last_login_at  TEXT                           -- NULL = has never logged in
+    last_login_at  TEXT,                          -- NULL = has never logged in
+    failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until   TEXT
 );
 
 -- -----------------------------------------------------

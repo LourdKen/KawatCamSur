@@ -12,6 +12,7 @@ import bcrypt
 import hmac
 import secrets
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -30,6 +31,8 @@ DEFAULT_SPORTS = [
 
 PBKDF2_ITERATIONS = 200_000
 INACTIVE_DAYS = 60
+MAX_FAILED_LOGIN_ATTEMPTS = 3
+LOGIN_LOCKOUT_SECONDS = 300
 
 
 # =====================================================
@@ -96,6 +99,24 @@ def init_db(seed_sports=True) -> None:
             conn.execute("""
                 ALTER TABLE users
                 ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1
+            """)
+
+        # Login protection migration
+        user_cols = [
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(users)")
+        ]
+
+        if "failed_login_attempts" not in user_cols:
+            conn.execute("""
+                ALTER TABLE users
+                ADD COLUMN failed_login_attempts INTEGER NOT NULL DEFAULT 0
+            """)
+
+        if "locked_until" not in user_cols:
+            conn.execute("""
+                ALTER TABLE users
+                ADD COLUMN locked_until TEXT
             """)
 
         # User role constraint migration
@@ -725,11 +746,26 @@ def register_user(
     return user_id
 
 
+class LoginLockedError(Exception):
+    """Raised when an account is temporarily locked after failed logins."""
+
+    def __init__(self, remaining_seconds):
+        self.remaining_seconds = max(1, int(remaining_seconds))
+        super().__init__("Too many failed login attempts. Please try again later.")
+
+
 def authenticate_user(username_or_email, password):
 
-    ident = username_or_email.strip()
+    ident = (username_or_email or "").strip()
+    user = None
+    user_id = None
+    locked_remaining = None
+    newly_locked = False
+
+    now = datetime.now(timezone.utc)
 
     with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
 
         row = conn.execute(
             """
@@ -740,40 +776,107 @@ def authenticate_user(username_or_email, password):
             (ident, ident.lower()),
         ).fetchone()
 
-        if (
-            row
-            and row["is_active"] == 1
-            and _verify_password(password, row["password_hash"])
-        ):
-
-            old_hash = row["password_hash"]
-
-            if old_hash.startswith("pbkdf2_sha256$"):
-
-                new_hash = _hash_password(password)
-
-                conn.execute(
-                    """
-                    UPDATE users
-                    SET password_hash = ?
-                    WHERE user_id = ?
-                    AND password_hash = ?
-                    """,
-                    (new_hash, row["user_id"], old_hash),
-                )
-
-            user = dict(row)
-            user.pop("password_hash")
-
+        if row:
             user_id = row["user_id"]
 
-        else:
-            user = None
-            user_id = row["user_id"] if row else None
+        if row and row["is_active"] == 1:
+            locked_until = row["locked_until"]
+
+            if locked_until:
+                lock_time = datetime.fromisoformat(
+                    locked_until.replace("Z", "+00:00")
+                )
+
+                if lock_time.tzinfo is None:
+                    lock_time = lock_time.replace(tzinfo=timezone.utc)
+
+                if lock_time > now:
+                    locked_remaining = (
+                        lock_time - now
+                    ).total_seconds()
+                else:
+                    conn.execute(
+                        """
+                        UPDATE users
+                        SET failed_login_attempts = 0,
+                            locked_until = NULL
+                        WHERE user_id = ?
+                        """,
+                        (user_id,),
+                    )
+
+            if locked_remaining is None:
+                if _verify_password(password, row["password_hash"]):
+                    old_hash = row["password_hash"]
+
+                    if old_hash.startswith("pbkdf2_sha256$"):
+                        new_hash = _hash_password(password)
+
+                        conn.execute(
+                            """
+                            UPDATE users
+                            SET password_hash = ?
+                            WHERE user_id = ?
+                            AND password_hash = ?
+                            """,
+                            (new_hash, user_id, old_hash),
+                        )
+
+                    conn.execute(
+                        """
+                        UPDATE users
+                        SET failed_login_attempts = 0,
+                            locked_until = NULL
+                        WHERE user_id = ?
+                        """,
+                        (user_id,),
+                    )
+
+                    user = dict(row)
+                    user.pop("password_hash", None)
+
+                else:
+                    attempts = row["failed_login_attempts"] + 1
+
+                    if attempts >= MAX_FAILED_LOGIN_ATTEMPTS:
+                        lock_until = now + timedelta(
+                            seconds=LOGIN_LOCKOUT_SECONDS
+                        )
+
+                        conn.execute(
+                            """
+                            UPDATE users
+                            SET failed_login_attempts = ?,
+                                locked_until = ?
+                            WHERE user_id = ?
+                            """,
+                            (attempts, lock_until.isoformat(), user_id),
+                        )
+
+                        locked_remaining = LOGIN_LOCKOUT_SECONDS
+                        newly_locked = True
+
+                    else:
+                        conn.execute(
+                            """
+                            UPDATE users
+                            SET failed_login_attempts = ?
+                            WHERE user_id = ?
+                            """,
+                            (attempts, user_id),
+                        )
 
     if user is not None:
         log_event("login", user_id, "user", user_id)
         return user
+
+    if locked_remaining is not None:
+        log_event(
+            "login_locked",
+            user_id,
+            details=f"Account temporarily locked; remaining seconds: {int(locked_remaining)}",
+        )
+        raise LoginLockedError(locked_remaining)
 
     log_event(
         "login_failed",

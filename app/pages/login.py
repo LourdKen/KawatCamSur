@@ -1,5 +1,11 @@
+import asyncio
 import flet as ft
-from database import authenticate_user, request_password_reset, complete_password_reset
+from database import (
+    authenticate_user,
+    request_password_reset,
+    complete_password_reset,
+    LoginLockedError,
+)
 
 # =====================================
 # KAWATCAMSUR COLORS
@@ -70,6 +76,31 @@ def build(on_signup=None, on_success=None):
         error_text.value = message
         error_text.visible = True
         error_text.update()
+
+
+    countdown_active = False
+
+    async def run_lockout_countdown(seconds):
+        nonlocal countdown_active
+        countdown_active = True
+
+        try:
+            for remaining in range(max(1, int(seconds)), 0, -1):
+                minutes, secs = divmod(remaining, 60)
+                error_text.value = (
+                    f"Too many failed attempts. Try again in "
+                    f"{minutes}m {secs:02d}s."
+                )
+                error_text.visible = True
+                error_text.update()
+
+                await asyncio.sleep(1)
+
+            error_text.value = "Cooldown finished. You can try again."
+            error_text.update()
+
+        finally:
+            countdown_active = False
 
     def show_forgot_password(e):
         page = e.control.page
@@ -245,8 +276,16 @@ def build(on_signup=None, on_success=None):
             show_error("Enter your email and password.")
             return
 
-        # checks the password and saves the login record in audit_events
-        user = authenticate_user(email, password)
+        # Authenticate and handle temporary account lockout.
+        try:
+            user = authenticate_user(email, password)
+        except LoginLockedError as error:
+            if not countdown_active:
+                page.run_task(
+                    run_lockout_countdown,
+                    error.remaining_seconds,
+                )
+            return
 
         if user is None:
             show_error("Invalid email or password.")
