@@ -312,6 +312,16 @@ def set_user_active(user_id, is_active, admin_id):
             (is_active, user_id),
         )
 
+        if not is_active:
+            conn.execute(
+                """
+                UPDATE user_sessions
+                SET revoked_at = datetime('now')
+                WHERE user_id = ? AND revoked_at IS NULL
+                """,
+                (user_id,),
+            )
+
     action = (
         "account_activated"
         if is_active
@@ -370,6 +380,15 @@ def set_user_role(user_id, new_role, admin_id):
         conn.execute(
             "UPDATE users SET role = ? WHERE user_id = ?",
             (new_role, user_id),
+        )
+
+        conn.execute(
+            """
+            UPDATE user_sessions
+            SET revoked_at = datetime('now')
+            WHERE user_id = ? AND revoked_at IS NULL
+            """,
+            (user_id,),
         )
 
     log_event(
@@ -634,6 +653,175 @@ def get_user(user_id):
         """, (user_id,)).fetchone()
 
     return dict(row) if row else None
+
+
+# =====================================================
+# USER SESSION MANAGEMENT
+# =====================================================
+
+def create_user_session(user_id, expires_in_days=7):
+    """Create a session and return its raw token."""
+    if not isinstance(expires_in_days, int) or expires_in_days < 1:
+        raise ValueError("Session expiration must be at least one day.")
+
+    require_existing_user(user_id)
+
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_sessions (user_id, token_hash, expires_at)
+            VALUES (?, ?, datetime('now', ?))
+            """,
+            (user_id, token_hash, f"+{expires_in_days} days"),
+        )
+
+    return token
+
+
+def validate_user_session(token):
+    """Validate a session token and update its last activity."""
+    if not isinstance(token, str) or not token:
+        return None
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT s.session_id, s.user_id
+            FROM user_sessions AS s
+            JOIN users AS u ON u.user_id = s.user_id
+            WHERE s.token_hash = ?
+              AND s.revoked_at IS NULL
+              AND datetime(s.expires_at) > datetime('now')
+              AND u.is_active = 1
+            """,
+            (token_hash,),
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        conn.execute(
+            """
+            UPDATE user_sessions
+            SET last_activity_at = datetime('now')
+            WHERE session_id = ?
+            """,
+            (row["session_id"],),
+        )
+
+        user = conn.execute(
+            """
+            SELECT user_id, username, email, full_name,
+                   municipality, bio, role, created_at, is_active
+            FROM users
+            WHERE user_id = ?
+            """,
+            (row["user_id"],),
+        ).fetchone()
+
+    return dict(user) if user else None
+
+
+def list_user_sessions(admin_id, user_id=None):
+    """List sessions for administrators, optionally for one user."""
+    require_admin_user(admin_id)
+
+    query = """
+        SELECT
+            s.session_id,
+            s.user_id,
+            u.username,
+            u.full_name,
+            s.created_at,
+            s.last_activity_at,
+            s.expires_at,
+            s.revoked_at
+        FROM user_sessions AS s
+        JOIN users AS u ON u.user_id = s.user_id
+    """
+    params = []
+
+    if user_id is not None:
+        query += " WHERE s.user_id = ?"
+        params.append(user_id)
+
+    query += " ORDER BY s.created_at DESC"
+
+    with get_connection() as conn:
+        return [dict(row) for row in conn.execute(query, params)]
+
+
+def revoke_session_token(token):
+    """Revoke the session associated with a raw session token."""
+    if not isinstance(token, str) or not token:
+        return False
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE user_sessions
+            SET revoked_at = datetime('now')
+            WHERE token_hash = ?
+              AND revoked_at IS NULL
+            """,
+            (token_hash,),
+        )
+
+    return cursor.rowcount > 0
+
+
+def revoke_user_session(session_id, admin_id):
+    """Revoke one session. Administrator access required."""
+    require_admin_user(admin_id)
+
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE user_sessions
+            SET revoked_at = datetime('now')
+            WHERE session_id = ?
+              AND revoked_at IS NULL
+            """,
+            (session_id,),
+        )
+
+    if cursor.rowcount:
+        log_event(
+            "session_revoked",
+            admin_id,
+            "user_session",
+            session_id,
+        )
+
+    return cursor.rowcount > 0
+
+
+def revoke_user_sessions(user_id, admin_id=None):
+    """Revoke all active sessions belonging to an account."""
+    if admin_id is not None:
+        require_admin_user(admin_id)
+    else:
+        require_existing_user(user_id)
+
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE user_sessions
+            SET revoked_at = datetime('now')
+            WHERE user_id = ?
+              AND revoked_at IS NULL
+            """,
+            (user_id,),
+        )
+
+    return cursor.rowcount
 
 
 # =====================================================

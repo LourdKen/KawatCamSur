@@ -8,7 +8,7 @@ from app.rbac import (
     require_role,
 )
 
-from database import get_user
+from database import validate_user_session
 
 
 def get_current_user(page):
@@ -56,27 +56,27 @@ def current_user_has_permission(page, permission):
 
 
 def require_current_user(page):
-    """Require an authenticated and active user."""
+    """Require a valid, active database-backed session."""
 
-    user = get_current_user(page)
-
-    if not user:
+    if page is None or not isinstance(page.data, dict):
         raise PermissionError(
             "You must log in to access this feature."
         )
 
-    fresh_user = get_user(user.get("user_id"))
+    session_token = page.data.get("session_token")
 
-    if not fresh_user or not fresh_user.get("is_active", 1):
-        if isinstance(page.data, dict):
-            page.data.pop("user", None)
+    fresh_user = validate_user_session(session_token)
+
+    if not fresh_user:
+        page.data.pop("user", None)
+        page.data.pop("session_token", None)
 
         raise PermissionError(
-            "Your account is inactive or no longer exists. "
-            "Please contact an administrator."
+            "Your session is invalid, expired, or revoked. "
+            "Please log in again."
         )
 
-    # Refresh session data so role changes also take effect.
+    # Refresh user data so account and role changes take effect.
     page.data["user"] = fresh_user
 
     return fresh_user

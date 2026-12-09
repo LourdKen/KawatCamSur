@@ -22,6 +22,8 @@ from database import (
     get_connection,
     get_user,
     get_user_sports,
+    create_user_session,
+    revoke_session_token,
     list_received_connection_requests,
     list_sent_connection_updates,
     mark_connection_requests_read,
@@ -1192,6 +1194,12 @@ def main(page: ft.Page):
         current_page = "Dashboard"
         app_started = False
 
+        existing_data = page.data
+        if isinstance(existing_data, dict):
+            session_token = existing_data.get("session_token")
+            if session_token:
+                revoke_session_token(session_token)
+
         page.data = None
 
         page.theme_mode = ft.ThemeMode.DARK
@@ -1238,8 +1246,11 @@ def main(page: ft.Page):
 
         user_id = current_user.get("user_id")
 
+        session_token = create_user_session(user_id)
+
         page.data = {
-            "user": current_user
+            "user": current_user,
+            "session_token": session_token,
         }
 
         if is_profile_complete(user_id):
