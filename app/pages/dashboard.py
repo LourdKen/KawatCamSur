@@ -463,6 +463,7 @@ def build(
     dashboard_stats = dashboard_data["stats"]
     database_posts = dashboard_data["posts"]
     database_venues = dashboard_data["venues"]
+    database_events = dashboard_data.get("sports_events", [])
 
     current_user = current_user or {}
 
@@ -765,8 +766,30 @@ def build(
 
     upcoming_events = ft.Row(
         controls=[
-            event_card(event)
-            for event in EVENTS
+            event_card({
+                "title": event["title"],
+                "sport": event["sport"],
+                "organizer": event["organizer_name"],
+                "date": event["event_date"],
+                "time": (
+                    f'{event["start_time"]} - {event["end_time"]}'
+                    if event.get("end_time")
+                    else event["start_time"]
+                ),
+                "location": event["location"],
+                "icon": ft.Icons.EVENT,
+            })
+            for event in database_events
+        ] or [
+            ft.Container(
+                padding=16,
+                bgcolor=get_theme_colors()["CARD"],
+                border_radius=12,
+                content=ft.Text(
+                    "No published sports events yet.",
+                    color=get_theme_colors()["MUTED"],
+                ),
+            )
         ],
         spacing=12,
         scroll=ft.ScrollMode.AUTO,

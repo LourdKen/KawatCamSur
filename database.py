@@ -98,6 +98,70 @@ def init_db(seed_sports=True) -> None:
                 ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1
             """)
 
+        # User role constraint migration
+        role_table = conn.execute("""
+            SELECT sql
+            FROM sqlite_master
+            WHERE type = 'table' AND name = 'users'
+        """).fetchone()
+
+        if role_table and (
+            "'auditor'" not in role_table["sql"]
+            or "'sports_organizer'" not in role_table["sql"]
+        ):
+            conn.execute("PRAGMA foreign_keys = OFF")
+
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+
+                conn.execute("""
+                    CREATE TABLE users_new (
+                        user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username TEXT NOT NULL UNIQUE,
+                        email TEXT NOT NULL UNIQUE,
+                        password_hash TEXT NOT NULL,
+                        full_name TEXT NOT NULL,
+                        municipality TEXT,
+                        bio TEXT,
+                        role TEXT NOT NULL DEFAULT 'user'
+                            CHECK (role IN (
+                                'user',
+                                'admin',
+                                'auditor',
+                                'sports_organizer'
+                            )),
+                        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                        last_login_at TEXT,
+                        is_active INTEGER NOT NULL DEFAULT 1
+                    )
+                """)
+
+                conn.execute("""
+                    INSERT INTO users_new (
+                        user_id, username, email, password_hash,
+                        full_name, municipality, bio, role,
+                        created_at, last_login_at, is_active
+                    )
+                    SELECT
+                        user_id, username, email, password_hash,
+                        full_name, municipality, bio, role,
+                        created_at, last_login_at, is_active
+                    FROM users
+                """)
+
+                conn.execute("DROP TABLE users")
+                conn.execute("ALTER TABLE users_new RENAME TO users")
+                conn.commit()
+
+                print("User role constraint migration completed.")
+
+            except Exception:
+                conn.rollback()
+                raise
+
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON")
+
         # Connection request notification migrations
         connection_cols = [
             r["name"]
@@ -337,7 +401,12 @@ def set_user_role(user_id, new_role, admin_id):
 
     require_admin_user(admin_id)
 
-    if new_role not in ("admin", "user"):
+    if new_role not in (
+        "admin",
+        "user",
+        "auditor",
+        "sports_organizer",
+    ):
         raise ValueError("Invalid user role.")
 
     if user_id == admin_id and new_role != "admin":
@@ -362,7 +431,7 @@ def set_user_role(user_id, new_role, admin_id):
 
         if (
             target["role"] == "admin"
-            and new_role == "user"
+            and new_role != "admin"
             and target["is_active"] == 1
         ):
 
@@ -490,6 +559,114 @@ def get_audit_records(acting_user_id, limit=100, account_id=None):
         return [
             dict(r)
             for r in conn.execute(query, params)
+        ]
+
+
+
+def list_users_for_auditor(acting_user_id):
+    """Return account details for an authorized, read-only auditor."""
+
+    if (
+        isinstance(acting_user_id, bool)
+        or not isinstance(acting_user_id, int)
+        or acting_user_id <= 0
+    ):
+        raise PermissionError("Auditor access required.")
+
+    with get_connection() as conn:
+        auditor = conn.execute(
+            "SELECT role, is_active FROM users WHERE user_id = ?",
+            (acting_user_id,),
+        ).fetchone()
+
+        if (
+            auditor is None
+            or auditor["role"] != "auditor"
+            or auditor["is_active"] != 1
+        ):
+            raise PermissionError("Auditor access required.")
+
+        return [
+            dict(row)
+            for row in conn.execute("""
+                SELECT
+                    user_id,
+                    username,
+                    email,
+                    full_name,
+                    role,
+                    is_active,
+                    created_at
+                FROM users
+                ORDER BY created_at DESC
+            """)
+        ]
+
+
+def get_audit_records_for_auditor(acting_user_id, limit=100):
+    """Return audit records to an authorized, read-only auditor."""
+
+    if (
+        not isinstance(acting_user_id, int)
+        or isinstance(acting_user_id, bool)
+        or acting_user_id <= 0
+    ):
+        raise PermissionError("Auditor access required.")
+
+    with get_connection() as conn:
+        user = conn.execute(
+            "SELECT role, is_active FROM users WHERE user_id = ?",
+            (acting_user_id,),
+        ).fetchone()
+
+        if (
+            user is None
+            or user["role"] != "auditor"
+            or not user["is_active"]
+        ):
+            raise PermissionError("Auditor access required.")
+
+        if limit is not None:
+            if (
+                not isinstance(limit, int)
+                or isinstance(limit, bool)
+                or limit <= 0
+            ):
+                raise ValueError(
+                    "Limit must be a positive integer or None."
+                )
+
+        query = """
+            SELECT
+                e.event_id,
+                e.user_id,
+                e.action,
+                e.entity_type,
+                e.entity_id,
+                e.details,
+                e.created_at,
+                actor.username AS actor_username,
+                actor.email AS actor_email,
+                target.username AS target_username,
+                target.email AS target_email
+            FROM audit_events e
+            LEFT JOIN users actor
+                ON actor.user_id = e.user_id
+            LEFT JOIN users target
+                ON e.entity_type = 'user'
+                AND target.user_id = e.entity_id
+            ORDER BY e.event_id DESC
+        """
+
+        params = []
+
+        if limit is not None:
+            query += " LIMIT ?"
+            params.append(limit)
+
+        return [
+            dict(record)
+            for record in conn.execute(query, params)
         ]
 
 
@@ -914,6 +1091,274 @@ def get_user_sports(user_id):
                 ORDER BY s.name
             """, (user_id,))
         ]
+
+
+# =====================================================
+# SPORTS EVENT MANAGEMENT
+# =====================================================
+
+def _require_sports_event_manager(user_id):
+    if isinstance(user_id, bool) or not isinstance(user_id, int):
+        raise PermissionError("Authenticated user required.")
+
+    with get_connection() as conn:
+        user = conn.execute(
+            "SELECT role, is_active FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+
+    if user is None or user["is_active"] != 1:
+        raise PermissionError("Active account required.")
+
+    if user["role"] not in ("sports_organizer", "admin"):
+        raise PermissionError("Sports Organizer or Admin access required.")
+
+    return user["role"]
+
+
+def _validate_sports_event(
+    title, sport_id, event_type, location,
+    event_date, start_time, end_time=None
+):
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("Event title is required.")
+
+    if isinstance(sport_id, bool) or not isinstance(sport_id, int) or sport_id < 1:
+        raise ValueError("Select a valid sport.")
+
+    if event_type not in ("tournament", "match"):
+        raise ValueError("Event type must be tournament or match.")
+
+    if not isinstance(location, str) or not location.strip():
+        raise ValueError("Event location is required.")
+
+    if not isinstance(event_date, str) or not event_date.strip():
+        raise ValueError("Event date is required.")
+
+    if not isinstance(start_time, str) or not start_time.strip():
+        raise ValueError("Event start time is required.")
+
+    if end_time is not None and not isinstance(end_time, str):
+        raise ValueError("Invalid event end time.")
+
+    return (
+        title.strip(),
+        sport_id,
+        event_type,
+        location.strip(),
+        event_date.strip(),
+        start_time.strip(),
+        end_time.strip() if end_time else None,
+    )
+
+
+def create_sports_event(
+    acting_user_id,
+    title,
+    sport_id,
+    event_type,
+    location,
+    event_date,
+    start_time,
+    description=None,
+    end_time=None,
+):
+    _require_sports_event_manager(acting_user_id)
+
+    values = _validate_sports_event(
+        title, sport_id, event_type, location,
+        event_date, start_time, end_time,
+    )
+
+    title, sport_id, event_type, location, event_date, start_time, end_time = values
+
+    with get_connection() as conn:
+        sport = conn.execute(
+            "SELECT sport_id FROM sports WHERE sport_id = ?",
+            (sport_id,),
+        ).fetchone()
+
+        if sport is None:
+            raise ValueError("Selected sport does not exist.")
+
+        cursor = conn.execute("""
+            INSERT INTO sports_events (
+                title, sport_id, event_type, description,
+                location, event_date, start_time, end_time,
+                organizer_id
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            title, sport_id, event_type,
+            description.strip() if isinstance(description, str) and description.strip() else None,
+            location, event_date, start_time, end_time,
+            acting_user_id,
+        ))
+        event_id = cursor.lastrowid
+
+    log_event(
+        "sports_event_created",
+        acting_user_id,
+        "sports_event",
+        event_id,
+        title,
+    )
+    return event_id
+
+
+def list_published_sports_events():
+    with get_connection() as conn:
+        return [
+            dict(row)
+            for row in conn.execute("""
+                SELECT
+                    e.*,
+                    s.name AS sport,
+                    u.full_name AS organizer_name
+                FROM sports_events e
+                JOIN sports s ON s.sport_id = e.sport_id
+                JOIN users u ON u.user_id = e.organizer_id
+                WHERE e.status = 'published'
+                ORDER BY e.event_date, e.start_time
+            """)
+        ]
+
+
+def list_own_sports_events(acting_user_id):
+    role = _require_sports_event_manager(acting_user_id)
+
+    with get_connection() as conn:
+        if role == "admin":
+            rows = conn.execute("""
+                SELECT e.*, s.name AS sport, u.full_name AS organizer_name
+                FROM sports_events e
+                JOIN sports s ON s.sport_id = e.sport_id
+                JOIN users u ON u.user_id = e.organizer_id
+                ORDER BY e.event_date DESC, e.start_time DESC
+            """)
+        else:
+            rows = conn.execute("""
+                SELECT e.*, s.name AS sport, u.full_name AS organizer_name
+                FROM sports_events e
+                JOIN sports s ON s.sport_id = e.sport_id
+                JOIN users u ON u.user_id = e.organizer_id
+                WHERE e.organizer_id = ?
+                ORDER BY e.event_date DESC, e.start_time DESC
+            """, (acting_user_id,))
+
+        return [dict(row) for row in rows]
+
+
+def update_sports_event(
+    event_id,
+    acting_user_id,
+    title,
+    sport_id,
+    event_type,
+    location,
+    event_date,
+    start_time,
+    description=None,
+    end_time=None,
+    status="published",
+):
+    role = _require_sports_event_manager(acting_user_id)
+
+    if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
+        raise ValueError("Invalid event ID.")
+
+    if status not in ("published", "cancelled"):
+        raise ValueError("Invalid event status.")
+
+    values = _validate_sports_event(
+        title, sport_id, event_type, location,
+        event_date, start_time, end_time,
+    )
+
+    title, sport_id, event_type, location, event_date, start_time, end_time = values
+
+    with get_connection() as conn:
+        event = conn.execute(
+            "SELECT organizer_id FROM sports_events WHERE event_id = ?",
+            (event_id,),
+        ).fetchone()
+
+        if event is None:
+            raise ValueError("Sports event not found.")
+
+        if role != "admin" and event["organizer_id"] != acting_user_id:
+            raise PermissionError("You can only manage your own sports events.")
+
+        sport = conn.execute(
+            "SELECT sport_id FROM sports WHERE sport_id = ?",
+            (sport_id,),
+        ).fetchone()
+
+        if sport is None:
+            raise ValueError("Selected sport does not exist.")
+
+        conn.execute("""
+            UPDATE sports_events
+            SET title = ?,
+                sport_id = ?,
+                event_type = ?,
+                description = ?,
+                location = ?,
+                event_date = ?,
+                start_time = ?,
+                end_time = ?,
+                status = ?,
+                updated_at = datetime('now')
+            WHERE event_id = ?
+        """, (
+            title, sport_id, event_type,
+            description.strip() if isinstance(description, str) and description.strip() else None,
+            location, event_date, start_time, end_time,
+            status, event_id,
+        ))
+
+    log_event(
+        "sports_event_updated",
+        acting_user_id,
+        "sports_event",
+        event_id,
+        title,
+    )
+    return True
+
+
+def delete_sports_event(event_id, acting_user_id):
+    role = _require_sports_event_manager(acting_user_id)
+
+    if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
+        raise ValueError("Invalid event ID.")
+
+    with get_connection() as conn:
+        event = conn.execute(
+            "SELECT organizer_id, title FROM sports_events WHERE event_id = ?",
+            (event_id,),
+        ).fetchone()
+
+        if event is None:
+            raise ValueError("Sports event not found.")
+
+        if role != "admin" and event["organizer_id"] != acting_user_id:
+            raise PermissionError("You can only delete your own sports events.")
+
+        title = event["title"]
+        conn.execute(
+            "DELETE FROM sports_events WHERE event_id = ?",
+            (event_id,),
+        )
+
+    log_event(
+        "sports_event_deleted",
+        acting_user_id,
+        "sports_event",
+        event_id,
+        title,
+    )
+    return True
 
 
 def is_user_profile_complete(user_id):
@@ -2462,6 +2907,7 @@ def get_dashboard_data():
         "stats": get_dashboard_stats(),
         "posts": list_open_posts(),
         "venues": list_venues(),
+        "sports_events": list_published_sports_events(),
     }
 
 

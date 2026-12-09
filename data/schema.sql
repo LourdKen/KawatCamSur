@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS users (
     municipality   TEXT,
     bio            TEXT,
     role           TEXT    NOT NULL DEFAULT 'user'
-                   CHECK (role IN ('user', 'admin')),
+                   CHECK (role IN ('user', 'admin', 'auditor', 'sports_organizer')),
     created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
     last_login_at  TEXT                           -- NULL = has never logged in
 );
@@ -46,6 +46,35 @@ CREATE TABLE IF NOT EXISTS sports_preferences (
     FOREIGN KEY (user_id)  REFERENCES users(user_id)   ON DELETE CASCADE,
     FOREIGN KEY (sport_id) REFERENCES sports(sport_id) ON DELETE CASCADE
 );
+
+-- -----------------------------------------------------
+-- SPORTS_EVENTS (published tournaments and matches)
+-- -----------------------------------------------------
+CREATE TABLE IF NOT EXISTS sports_events (
+    event_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    title          TEXT NOT NULL,
+    sport_id       INTEGER NOT NULL,
+    event_type     TEXT NOT NULL
+                   CHECK (event_type IN ('tournament', 'match')),
+    description    TEXT,
+    location       TEXT NOT NULL,
+    event_date     TEXT NOT NULL,
+    start_time     TEXT NOT NULL,
+    end_time       TEXT,
+    organizer_id   INTEGER NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'published'
+                   CHECK (status IN ('published', 'cancelled')),
+    created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (sport_id) REFERENCES sports(sport_id),
+    FOREIGN KEY (organizer_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_sports_events_schedule
+ON sports_events(status, event_date, start_time);
+
+CREATE INDEX IF NOT EXISTS idx_sports_events_organizer
+ON sports_events(organizer_id);
 
 -- -----------------------------------------------------
 -- VENUES (user-generated, optionally moderated)

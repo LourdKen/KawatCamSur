@@ -44,6 +44,8 @@ def build(page):
             ft.dropdown.Option("All"),
             ft.dropdown.Option("admin"),
             ft.dropdown.Option("user"),
+            ft.dropdown.Option("auditor"),
+            ft.dropdown.Option("sports_organizer"),
         ],
         width=180,
         on_select=lambda e: refresh(),
@@ -175,7 +177,14 @@ def build(page):
         )
 
     def confirm_user_role(user_id, username, new_role):
-        action = "promote" if new_role == "admin" else "demote"
+        if new_role == "admin":
+            action = "promote"
+        elif new_role == "user":
+            action = "demote"
+        else:
+            action = "assign"
+
+        role_label = new_role.replace("_", " ")
 
         def apply_change(e):
             page.pop_dialog()
@@ -189,7 +198,7 @@ def build(page):
                 refresh()
                 show_message(
                     "Role Updated",
-                    f"{username} has been assigned the {new_role} role.",
+                    f"{username} has been assigned the {role_label} role.",
                 )
             except (ValueError, PermissionError) as ex:
                 show_message("Unable to Update Role", str(ex))
@@ -201,7 +210,7 @@ def build(page):
                 title=ft.Text("Confirm Role Change"),
                 content=ft.Text(
                     f"Are you sure you want to {action} "
-                    f"'{username}' to {new_role}?"
+                    f"'{username}' to {role_label}?"
                 ),
                 actions=[
                     ft.TextButton(
@@ -346,6 +355,15 @@ def build(page):
                 1 for user in users if user["role"] == "admin"
             )
 
+            auditor_count = sum(
+                1 for user in users if user["role"] == "auditor"
+            )
+
+            sports_organizer_count = sum(
+                1 for user in users
+                if user["role"] == "sports_organizer"
+            )
+
             # ==================================================
             # HEADER AND STATISTICS
             # ==================================================
@@ -405,6 +423,30 @@ def build(page):
                                 ft.Text("Administrators", color=colors["MUTED"]),
                                 ft.Text(
                                     str(admin_count),
+                                    size=26,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=colors["GREEN"],
+                                ),
+                            ]),
+                        ),
+                        ft.Container(
+                            width=180,
+                            content=make_card([
+                                ft.Text("Auditors", color=colors["MUTED"]),
+                                ft.Text(
+                                    str(auditor_count),
+                                    size=26,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=colors["GREEN"],
+                                ),
+                            ]),
+                        ),
+                        ft.Container(
+                            width=180,
+                            content=make_card([
+                                ft.Text("Sports Organizers", color=colors["MUTED"]),
+                                ft.Text(
+                                    str(sports_organizer_count),
                                     size=26,
                                     weight=ft.FontWeight.BOLD,
                                     color=colors["GREEN"],
@@ -636,7 +678,7 @@ def build(page):
                                 color=colors["MUTED"],
                             ),
                             ft.Text(
-                                f"Role: {user['role']}",
+                                f"Role: {user['role'].replace('_', ' ').title()}",
                                 color=colors["GREEN"],
                             ),
                             ft.Text(
@@ -665,25 +707,29 @@ def build(page):
                                             activate,
                                         ),
                             ),
-                            ft.Button(
-                                "Promote to Admin" if user["role"] == "user"
-                                else "Demote to User",
+                            ft.Dropdown(
+                                label="Assign Role",
+                                value=user["role"],
+                                options=[
+                                    ft.dropdown.Option("user", "User"),
+                                    ft.dropdown.Option("admin", "Admin"),
+                                    ft.dropdown.Option("auditor", "Auditor"),
+                                    ft.dropdown.Option(
+                                        "sports_organizer",
+                                        "Sports Organizer",
+                                    ),
+                                ],
                                 disabled=(
                                     user["user_id"]
                                     == page.data["user"]["user_id"]
                                 ),
-                                on_click=lambda e,
+                                on_select=lambda e,
                                     uid=user["user_id"],
-                                    uname=user["username"],
-                                    role=(
-                                        "admin"
-                                        if user["role"] == "user"
-                                        else "user"
-                                    ):
+                                    uname=user["username"]:
                                         confirm_user_role(
                                             uid,
                                             uname,
-                                            role,
+                                            e.control.value,
                                         ),
                             ),
                         ]),

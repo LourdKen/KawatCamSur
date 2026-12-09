@@ -16,6 +16,8 @@ from app.pages import (
     login,
     signup,
     admin,
+    auditor,
+    sports_events,
 )
 from database import (
     init_db,
@@ -57,6 +59,8 @@ PAGES = {
     "Profile": profile.build,
     "About": about.build,
     "Admin Panel": None,
+    "Audit History": auditor.build,
+    "Sports Events": sports_events.build,
 }
 
 PAGE_PERMISSIONS = {
@@ -67,6 +71,8 @@ PAGE_PERMISSIONS = {
     "Profile": "manage_own_profile",
     "About": "view_dashboard",
     "Admin Panel": "manage_users",
+    "Audit History": "view_audit_logs",
+    "Sports Events": "view_sports_events",
 }
 
 PAGE_ICONS = {
@@ -77,6 +83,8 @@ PAGE_ICONS = {
     "Profile": ft.Icons.PERSON_OUTLINE,
     "About": ft.Icons.INFO_OUTLINE,
     "Admin Panel": ft.Icons.ADMIN_PANEL_SETTINGS,
+    "Audit History": ft.Icons.HISTORY,
+    "Sports Events": ft.Icons.EVENT,
 }
 
 MOBILE_LABELS = {
@@ -87,6 +95,8 @@ MOBILE_LABELS = {
     "Profile": "Profile",
     "About": "About",
     "Admin Panel": "Admin",
+    "Audit History": "Audit",
+    "Sports Events": "Events",
 }
 
 
@@ -833,6 +843,14 @@ def main(page: ft.Page):
         if name == "Admin Panel":
 
             page_content = admin.build(page)
+
+        elif name == "Audit History":
+
+            page_content = auditor.build(page)
+
+        elif name == "Sports Events":
+
+            page_content = sports_events.build(page)
 
         elif name == "Dashboard":
 
