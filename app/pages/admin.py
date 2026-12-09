@@ -447,6 +447,8 @@ def build(page):
 
             if venues:
 
+                venue_cards = []
+
                 for venue in venues:
 
                     venue_name = venue.get("name") or "Unnamed Venue"
@@ -470,8 +472,10 @@ def build(page):
                         or "No address provided"
                     )
 
-                    content.controls.append(
-                        make_card([
+                    venue_cards.append(
+                        ft.Container(
+                            col={"sm": 12, "md": 6, "lg": 4},
+                            content=make_card([
                             ft.Text(
                                 venue_name,
                                 weight=ft.FontWeight.BOLD,
@@ -511,8 +515,17 @@ def build(page):
                                 ],
                                 spacing=10,
                             ),
-                        ])
+                        ]),
+                        ),
                     )
+
+                content.controls.append(
+                    ft.ResponsiveRow(
+                        controls=venue_cards,
+                        spacing=12,
+                        run_spacing=12,
+                    )
+                )
 
             else:
                 content.controls.append(
@@ -601,10 +614,14 @@ def build(page):
 
             if filtered_users:
 
+                user_cards = []
+
                 for user in filtered_users:
 
-                    content.controls.append(
-                        make_card([
+                    user_cards.append(
+                        ft.Container(
+                            col={"sm": 12, "md": 6, "lg": 4},
+                            content=make_card([
                             ft.Text(
                                 user["full_name"],
                                 weight=ft.FontWeight.BOLD,
@@ -669,8 +686,17 @@ def build(page):
                                             role,
                                         ),
                             ),
-                        ])
+                        ]),
+                        ),
                     )
+
+                content.controls.append(
+                    ft.ResponsiveRow(
+                        controls=user_cards,
+                        spacing=12,
+                        run_spacing=12,
+                    )
+                )
 
             elif users:
                 content.controls.append(
@@ -696,6 +722,8 @@ def build(page):
             ])
 
             if requests:
+
+                request_cards = []
 
                 for request in requests:
 
@@ -827,9 +855,20 @@ def build(page):
                             )
                         )
 
-                    content.controls.append(
-                        make_card(controls)
+                    request_cards.append(
+                        ft.Container(
+                            col={"sm": 12, "md": 6, "lg": 4},
+                            content=make_card(controls),
+                        )
                     )
+
+                content.controls.append(
+                    ft.ResponsiveRow(
+                        controls=request_cards,
+                        spacing=12,
+                        run_spacing=12,
+                    )
+                )
 
             else:
                 content.controls.append(
