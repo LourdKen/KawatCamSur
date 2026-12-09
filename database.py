@@ -993,7 +993,7 @@ def add_venue(
                 status,
                 added_by
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'approved', ?)
             """,
             (
                 name,

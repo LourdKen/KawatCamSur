@@ -438,19 +438,16 @@ def build():
                 for s in submitted_sports
             ]
 
-            submit_venue(
+            add_venue(
                 name=venue_name.value.strip(),
                 added_by=user["user_id"],
                 sport_ids=sport_ids,
                 address=address.value.strip(),
                 municipality=municipality.value,
                 description=description.value.strip(),
-
                 latitude=selected_location["latitude"],
                 longitude=selected_location["longitude"],
-
-                status="approved",
-            )
+        )
 
         except (ValueError, PermissionError) as err:
 
