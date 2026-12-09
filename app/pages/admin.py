@@ -11,6 +11,8 @@ from database import (
     reject_password_reset,
     set_user_active,
     set_user_role,
+    list_venues,
+    delete_venue,
 )
 
 
@@ -126,6 +128,10 @@ def build(page):
             ),
         )
 
+    # ==================================================
+    # USER MANAGEMENT ACTIONS
+    # ==================================================
+
     def confirm_user_status(user_id, username, activate):
         action = "activate" if activate else "deactivate"
 
@@ -210,16 +216,108 @@ def build(page):
             )
         )
 
+    # ==================================================
+    # VENUE MANAGEMENT
+    # ==================================================
+
+    def confirm_venue_delete(venue_id, venue_name):
+
+        def apply_delete(e):
+            page.pop_dialog()
+
+            try:
+                require_current_admin(page)
+
+                delete_venue(
+                    venue_id,
+                    page.data["user"]["user_id"],
+                )
+
+                refresh()
+
+                show_message(
+                    "Venue Deleted",
+                    f'"{venue_name}" has been permanently deleted.',
+                )
+
+            except (ValueError, PermissionError) as ex:
+                show_message(
+                    "Unable to Delete Venue",
+                    str(ex),
+                )
+                refresh()
+
+            except Exception as ex:
+                show_message(
+                    "Deletion Failed",
+                    f"An unexpected error occurred: {ex}",
+                )
+                refresh()
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Confirm Venue Deletion"),
+                content=ft.Text(
+                    f'Are you sure you want to permanently delete '
+                    f'"{venue_name}"?\n\n'
+                    "This action cannot be undone. "
+                    "Its associated reviews, sports, and pending edits "
+                    "will also be deleted."
+                ),
+                actions=[
+                    ft.TextButton(
+                        "Cancel",
+                        on_click=lambda e: page.pop_dialog(),
+                    ),
+                    ft.TextButton(
+                        "Delete Venue",
+                        on_click=apply_delete,
+                    ),
+                ],
+            )
+        )
+
+    # ==================================================
+    # REFRESH ADMIN DASHBOARD
+    # ==================================================
+
     def refresh():
         try:
             require_current_admin(page)
 
-            users = list_users(page.data["user"]["user_id"])
+            admin_id = page.data["user"]["user_id"]
+
+            users = list_users(admin_id)
+
             requests = list_password_reset_requests(
-                page.data["user"]["user_id"]
+                admin_id
             )
+
             records = get_audit_records(
-                page.data["user"]["user_id"]
+                admin_id
+            )
+
+            # Get all venue statuses for administration.
+            approved_venues = list_venues(
+                status="approved",
+                admin_id=admin_id,
+            )
+
+            pending_venues = list_venues(
+                status="pending",
+                admin_id=admin_id,
+            )
+
+            rejected_venues = list_venues(
+                status="rejected",
+                admin_id=admin_id,
+            )
+
+            venues = (
+                approved_venues
+                + pending_venues
+                + rejected_venues
             )
 
             pending_count = sum(
@@ -230,16 +328,21 @@ def build(page):
             active_count = sum(
                 1 for user in users if user["is_active"]
             )
+
             inactive_count = len(users) - active_count
+
             admin_count = sum(
                 1 for user in users if user["role"] == "admin"
             )
 
+            # ==================================================
+            # HEADER AND STATISTICS
+            # ==================================================
+
             content.controls = [
-                # HEADER
                 section_title(
                     "Admin Panel",
-                    "Manage accounts, password recovery, and system activity.",
+                    "Manage accounts, venues, password recovery, and system activity.",
                 ),
 
                 section_title(
@@ -313,13 +416,111 @@ def build(page):
                     wrap=True,
                     spacing=10,
                 ),
+            ]
 
-                # USER MANAGEMENT
+            # ==================================================
+            # VENUE MANAGEMENT
+            # ==================================================
+
+            content.controls.extend([
+                section_title(
+                    "Venue Management",
+                    "View and permanently remove venues from KawatCamSur.",
+                ),
+                ft.Text(
+                    f"Total venues: {len(venues)}",
+                    color=colors["MUTED"],
+                    size=12,
+                ),
+            ])
+
+            if venues:
+
+                for venue in venues:
+
+                    venue_name = venue.get("name") or "Unnamed Venue"
+
+                    venue_status = (
+                        venue.get("status") or "unknown"
+                    ).upper()
+
+                    venue_location = (
+                        venue.get("municipality")
+                        or "Location not specified"
+                    )
+
+                    venue_sports = (
+                        venue.get("sports")
+                        or "No sports specified"
+                    )
+
+                    venue_address = (
+                        venue.get("address")
+                        or "No address provided"
+                    )
+
+                    content.controls.append(
+                        make_card([
+                            ft.Text(
+                                venue_name,
+                                weight=ft.FontWeight.BOLD,
+                                color=colors["WHITE"],
+                                size=16,
+                            ),
+                            ft.Text(
+                                f"Municipality: {venue_location}",
+                                color=colors["MUTED"],
+                            ),
+                            ft.Text(
+                                f"Address: {venue_address}",
+                                color=colors["MUTED"],
+                            ),
+                            ft.Text(
+                                f"Sports: {venue_sports}",
+                                color=colors["MUTED"],
+                            ),
+                            ft.Text(
+                                f"Status: {venue_status}",
+                                color=colors["GREEN"],
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            ft.Row(
+                                controls=[
+                                    ft.Button(
+                                        "Delete Venue",
+                                        icon=ft.Icons.DELETE_OUTLINE,
+                                        on_click=lambda e,
+                                            vid=venue["venue_id"],
+                                            vname=venue_name:
+                                                confirm_venue_delete(
+                                                    vid,
+                                                    vname,
+                                                ),
+                                    ),
+                                ],
+                                spacing=10,
+                            ),
+                        ])
+                    )
+
+            else:
+                content.controls.append(
+                    ft.Text(
+                        "No venues found.",
+                        color=colors["MUTED"],
+                    )
+                )
+
+            # ==================================================
+            # USER MANAGEMENT
+            # ==================================================
+
+            content.controls.append(
                 section_title(
                     "User Management",
                     "Registered accounts in KawatCamSur.",
-                ),
-            ]
+                )
+            )
 
             content.controls.append(
                 ft.Row(
@@ -346,8 +547,12 @@ def build(page):
                 )
             )
 
-            search_term = (user_search.value or "").strip().casefold()
+            search_term = (
+                user_search.value or ""
+            ).strip().casefold()
+
             selected_role = role_filter.value or "All"
+
             selected_status = status_filter.value or "All"
 
             filtered_users = [
@@ -384,7 +589,9 @@ def build(page):
             )
 
             if filtered_users:
+
                 for user in filtered_users:
+
                     content.controls.append(
                         make_card([
                             ft.Text(
@@ -406,7 +613,11 @@ def build(page):
                             ),
                             ft.Text(
                                 "Account Status: "
-                                + ("ACTIVE" if user["is_active"] else "INACTIVE"),
+                                + (
+                                    "ACTIVE"
+                                    if user["is_active"]
+                                    else "INACTIVE"
+                                ),
                                 color=(
                                     colors["GREEN"]
                                     if user["is_active"]
@@ -420,7 +631,11 @@ def build(page):
                                     uid=user["user_id"],
                                     uname=user["username"],
                                     activate=not bool(user["is_active"]):
-                                        confirm_user_status(uid, uname, activate),
+                                        confirm_user_status(
+                                            uid,
+                                            uname,
+                                            activate,
+                                        ),
                             ),
                             ft.Button(
                                 "Promote to Admin" if user["role"] == "user"
@@ -432,21 +647,36 @@ def build(page):
                                 on_click=lambda e,
                                     uid=user["user_id"],
                                     uname=user["username"],
-                                    role=("admin" if user["role"] == "user" else "user"):
-                                        confirm_user_role(uid, uname, role),
+                                    role=(
+                                        "admin"
+                                        if user["role"] == "user"
+                                        else "user"
+                                    ):
+                                        confirm_user_role(
+                                            uid,
+                                            uname,
+                                            role,
+                                        ),
                             ),
                         ])
                     )
+
             elif users:
                 content.controls.append(
-                    ft.Text("No users match your search or filters.")
+                    ft.Text(
+                        "No users match your search or filters."
+                    )
                 )
+
             else:
                 content.controls.append(
                     ft.Text("No registered users found.")
                 )
 
+            # ==================================================
             # PASSWORD RECOVERY
+            # ==================================================
+
             content.controls.extend([
                 section_title(
                     "Password Recovery Requests",
@@ -455,7 +685,9 @@ def build(page):
             ])
 
             if requests:
+
                 for request in requests:
+
                     controls = [
                         ft.Text(
                             request["full_name"],
@@ -481,10 +713,13 @@ def build(page):
 
                         async def copy_recovery_code(code):
                             await ft.Clipboard().set(code)
+
                             page.show_dialog(
                                 ft.AlertDialog(
                                     title=ft.Text("Copied"),
-                                    content=ft.Text("Recovery code copied to clipboard."),
+                                    content=ft.Text(
+                                        "Recovery code copied to clipboard."
+                                    ),
                                     actions=[
                                         ft.TextButton(
                                             "OK",
@@ -494,7 +729,10 @@ def build(page):
                                 )
                             )
 
-                        def approve_handler(e, reset_id=request["reset_id"]):
+                        def approve_handler(
+                            e,
+                            reset_id=request["reset_id"],
+                        ):
                             try:
                                 require_current_admin(page)
 
@@ -508,7 +746,9 @@ def build(page):
                                 page.show_dialog(
                                     ft.AlertDialog(
                                         modal=True,
-                                        title=ft.Text("Recovery Request Approved"),
+                                        title=ft.Text(
+                                            "Recovery Request Approved"
+                                        ),
                                         content=ft.Text(
                                             "Give this one-time recovery code "
                                             "directly to the account owner:\n\n"
@@ -520,7 +760,8 @@ def build(page):
                                             ft.TextButton(
                                                 "Copy Code",
                                                 on_click=lambda e: page.run_task(
-                                                    copy_recovery_code, code
+                                                    copy_recovery_code,
+                                                    code,
                                                 ),
                                             ),
                                             ft.TextButton(
@@ -538,7 +779,10 @@ def build(page):
                                 )
                                 refresh()
 
-                        def reject_handler(e, reset_id=request["reset_id"]):
+                        def reject_handler(
+                            e,
+                            reset_id=request["reset_id"],
+                        ):
                             try:
                                 require_current_admin(page)
 
@@ -572,7 +816,9 @@ def build(page):
                             )
                         )
 
-                    content.controls.append(make_card(controls))
+                    content.controls.append(
+                        make_card(controls)
+                    )
 
             else:
                 content.controls.append(
@@ -582,9 +828,13 @@ def build(page):
                     )
                 )
 
+            # ==================================================
             # AUDIT HISTORY
+            # ==================================================
+
             actions = sorted({
-                record["action"] for record in records
+                record["action"]
+                for record in records
                 if record.get("action")
             })
 
@@ -598,30 +848,41 @@ def build(page):
             if audit_filter.value not in ["All"] + actions:
                 audit_filter.value = "All"
 
-            search_term = (audit_search.value or "").strip().casefold()
+            search_term = (
+                audit_search.value or ""
+            ).strip().casefold()
+
             selected_action = audit_filter.value or "All"
 
             filtered_records = []
+
             for record in records:
+
                 if (
                     selected_action != "All"
                     and record["action"] != selected_action
                 ):
                     continue
 
-                searchable = " ".join(str(record.get(field) or "") for field in (
-                    "action",
-                    "entity_type",
-                    "entity_id",
-                    "details",
-                    "actor_username",
-                    "actor_email",
-                    "target_username",
-                    "target_email",
-                    "created_at",
-                )).casefold()
+                searchable = " ".join(
+                    str(record.get(field) or "")
+                    for field in (
+                        "action",
+                        "entity_type",
+                        "entity_id",
+                        "details",
+                        "actor_username",
+                        "actor_email",
+                        "target_username",
+                        "target_email",
+                        "created_at",
+                    )
+                ).casefold()
 
-                if search_term and search_term not in searchable:
+                if (
+                    search_term
+                    and search_term not in searchable
+                ):
                     continue
 
                 filtered_records.append(record)
@@ -647,23 +908,33 @@ def build(page):
             ])
 
             if filtered_records:
+
                 for record in filtered_records:
-                    actor = record.get("actor_username") or "System / Unknown"
+
+                    actor = (
+                        record.get("actor_username")
+                        or "System / Unknown"
+                    )
+
                     target = record.get("target_username")
 
                     if record.get("entity_type") == "user":
+
                         affected = target or (
                             f"User ID {record['entity_id']}"
                             if record.get("entity_id") is not None
                             else "Unknown"
                         )
+
                     elif record.get("entity_type"):
+
                         affected = (
                             f"{record['entity_type'].replace('_', ' ').title()} "
                             f"ID {record['entity_id']}"
                             if record.get("entity_id") is not None
                             else record["entity_type"].replace("_", " ").title()
                         )
+
                     else:
                         affected = "Not specified"
 
@@ -708,6 +979,7 @@ def build(page):
                             ),
                         ])
                     )
+
             else:
                 content.controls.append(
                     ft.Text(
@@ -715,6 +987,10 @@ def build(page):
                         color=colors["MUTED"],
                     )
                 )
+
+            # ==================================================
+            # REFRESH BUTTON
+            # ==================================================
 
             content.controls.append(
                 ft.OutlinedButton(
@@ -727,6 +1003,7 @@ def build(page):
             page.update()
 
         except PermissionError:
+
             content.controls = [
                 ft.Text(
                     "Administrator access required.",
@@ -734,6 +1011,7 @@ def build(page):
                     size=18,
                 )
             ]
+
             page.update()
 
     refresh()
@@ -744,4 +1022,3 @@ def build(page):
         bgcolor=colors["BG"],
         content=content,
     )
-

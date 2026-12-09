@@ -1,4 +1,3 @@
-
 import flet as ft
 
 from database import get_dashboard_data
@@ -44,6 +43,33 @@ EVENTS = [
         "location": "Pili Sports Field",
         "organizer": "Camarines Sur Football Group",
         "icon": ft.Icons.SPORTS_SOCCER,
+    },
+]
+
+SAMPLE_VENUES = [
+    {
+        "name": "Naga City Sports Complex",
+        "location": "Naga City",
+        "sports": "Basketball, Athletics",
+        "icon": ft.Icons.STADIUM,
+    },
+    {
+        "name": "UNC Sports Gym",
+        "location": "Naga City",
+        "sports": "Basketball, Volleyball",
+        "icon": ft.Icons.SPORTS_BASKETBALL,
+    },
+    {
+        "name": "Pili Sports Field",
+        "location": "Pili, Camarines Sur",
+        "sports": "Football, Athletics",
+        "icon": ft.Icons.SPORTS_SOCCER,
+    },
+    {
+        "name": "Camarines Sur Sports Complex",
+        "location": "Pili, Camarines Sur",
+        "sports": "Multiple Sports",
+        "icon": ft.Icons.SPORTS,
     },
 ]
 
@@ -540,7 +566,7 @@ def build(
                 col={"xs": 6, "sm": 4, "md": 4},
                 content=stat_card(
                     ft.Icons.LOCATION_ON_OUTLINED,
-                    str(dashboard_stats["approved_venues"]),
+                    str(dashboard_stats["approved_venues"] + len(SAMPLE_VENUES)),
                     "Approved Sports Venues",
                 ),
             ),
@@ -750,31 +776,26 @@ def build(
     # FEATURED VENUES
     # ----------------------------------------------
 
-    database_venue_cards = []
+    all_venues = SAMPLE_VENUES.copy()
 
     for venue in database_venues:
-        database_venue_cards.append(
-            venue_card({
-                "name": venue.get("name") or "Unnamed Venue",
-                "location": (
-                    venue.get("municipality")
-                    or "Location not specified"
-                ),
-                "sports": (
-                    venue.get("sports")
-                    or "Sports not specified"
-                ),
-                "icon": ft.Icons.STADIUM,
-            })
-        )
+        all_venues.append({
+            "name": venue.get("name") or "Unnamed Venue",
+            "location": (
+                venue.get("municipality")
+                or "Location not specified"
+            ),
+            "sports": (
+                venue.get("sports")
+                or "Sports not specified"
+            ),
+            "icon": ft.Icons.STADIUM,
+        })
 
     featured_venues = ft.Row(
-        controls=database_venue_cards if database_venue_cards else [
-            ft.Text(
-                "No approved venues available yet.",
-                color=MUTED,
-                size=12,
-            )
+        controls=[
+            venue_card(venue)
+            for venue in all_venues
         ],
         spacing=12,
         scroll=ft.ScrollMode.AUTO,

@@ -1044,6 +1044,78 @@ def set_venue_status(venue_id, status, admin_id):
     )
 
 
+def delete_venue(venue_id, admin_id):
+    """
+    Permanently delete a venue.
+
+    Administrator access is required.
+    Related venue sports, reviews, and edits are deleted
+    through the database foreign-key cascade rules.
+    Partner posts are preserved with venue_id set to NULL.
+    """
+
+    require_admin_user(admin_id)
+
+    if venue_id is None:
+        raise ValueError("Venue ID is required.")
+
+    conn = get_connection()
+
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+
+        venue = conn.execute("""
+            SELECT venue_id, name, status
+            FROM venues
+            WHERE venue_id = ?
+        """, (venue_id,)).fetchone()
+
+        if venue is None:
+            raise ValueError(
+                "Venue not found. It may already be deleted."
+            )
+
+        venue_name = venue["name"]
+
+        # Preserve the deletion event in the audit history.
+        conn.execute("""
+            INSERT INTO audit_events (
+                user_id,
+                action,
+                entity_type,
+                entity_id,
+                details
+            )
+            VALUES (?, ?, ?, ?, ?)
+        """, (
+            admin_id,
+            "venue_deleted",
+            "venue",
+            venue_id,
+            f"Permanently deleted venue: {venue_name}",
+        ))
+
+        # Delete the venue.
+        # Related records follow the schema's foreign-key rules.
+        cursor = conn.execute("""
+            DELETE FROM venues
+            WHERE venue_id = ?
+        """, (venue_id,))
+
+        if cursor.rowcount != 1:
+            raise ValueError("Unable to delete the venue.")
+
+        conn.commit()
+        return True
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
+
 def list_pending_venues(admin_id):
 
     require_admin_user(admin_id)
@@ -2348,6 +2420,7 @@ def get_connection_notification_count(authenticated_user_id):
 
     return received + sent
 
+
 def get_dashboard_data():
     """
     Retrieve all database information needed by the dashboard.
@@ -2359,6 +2432,7 @@ def get_dashboard_data():
         "posts": list_open_posts(),
         "venues": list_venues(),
     }
+
 
 # =====================================================
 # RUN DATABASE SETUP
