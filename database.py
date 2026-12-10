@@ -10,13 +10,19 @@ Usage:
 import hashlib
 import bcrypt
 import hmac
+import os
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "kawatcamsur.db"
+
+APP_DATA_DIR = Path(
+    os.getenv("FLET_APP_STORAGE_DATA") or Path.cwd()
+)
+
+DB_PATH = APP_DATA_DIR / "kawatcamsur.db"
 
 SCHEMA_CANDIDATES = [
     BASE_DIR / "data" / "schema.sql",
