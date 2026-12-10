@@ -153,7 +153,9 @@ def init_db(seed_sports=True) -> None:
                             )),
                         created_at TEXT NOT NULL DEFAULT (datetime('now')),
                         last_login_at TEXT,
-                        is_active INTEGER NOT NULL DEFAULT 1
+                        is_active INTEGER NOT NULL DEFAULT 1,
+                        failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+                        locked_until TEXT
                     )
                 """)
 
@@ -161,12 +163,14 @@ def init_db(seed_sports=True) -> None:
                     INSERT INTO users_new (
                         user_id, username, email, password_hash,
                         full_name, municipality, bio, role,
-                        created_at, last_login_at, is_active
+                        created_at, last_login_at, is_active,
+                        failed_login_attempts, locked_until
                     )
                     SELECT
                         user_id, username, email, password_hash,
                         full_name, municipality, bio, role,
-                        created_at, last_login_at, is_active
+                        created_at, last_login_at, is_active,
+                        failed_login_attempts, locked_until
                     FROM users
                 """)
 
@@ -204,6 +208,98 @@ def init_db(seed_sports=True) -> None:
                     ALTER TABLE connection_requests
                     ADD COLUMN sender_is_read INTEGER NOT NULL DEFAULT 0
                 """)
+
+        # Seed RBAC roles
+        roles = [
+            ("user", "Standard registered user"),
+            ("admin", "System administrator"),
+            ("auditor", "Read-only audit access"),
+            ("sports_organizer", "Sports event management"),
+        ]
+
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO roles (role_name, description)
+            VALUES (?, ?)
+            """,
+            roles,
+        )
+
+        # Seed RBAC permissions
+        permission_names = [
+            "view_dashboard",
+            "view_venues",
+            "manage_own_profile",
+            "find_partners",
+            "create_partner_post",
+            "submit_venue",
+            "review_venues",
+            "manage_users",
+            "view_audit_logs",
+            "view_sports_events",
+            "create_sports_events",
+            "manage_own_sports_events",
+        ]
+
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO permissions (permission_name)
+            VALUES (?)
+            """,
+            [(name,) for name in permission_names],
+        )
+
+        # Seed role-permission assignments
+        role_permission_map = {
+            "user": {
+                "view_dashboard",
+                "view_venues",
+                "view_sports_events",
+                "manage_own_profile",
+                "find_partners",
+                "create_partner_post",
+                "submit_venue",
+            },
+            "auditor": {
+                "view_dashboard",
+                "view_audit_logs",
+            },
+            "sports_organizer": {
+                "view_dashboard",
+                "view_venues",
+                "manage_own_profile",
+                "view_sports_events",
+                "create_sports_events",
+                "manage_own_sports_events",
+            },
+            "admin": set(permission_names),
+        }
+
+        for role_name, assigned_permissions in role_permission_map.items():
+            role_row = conn.execute(
+                "SELECT role_id FROM roles WHERE role_name = ?",
+                (role_name,),
+            ).fetchone()
+
+            for permission_name in assigned_permissions:
+                permission_row = conn.execute(
+                    """
+                    SELECT permission_id
+                    FROM permissions
+                    WHERE permission_name = ?
+                    """,
+                    (permission_name,),
+                ).fetchone()
+
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO role_permissions (
+                        role_id, permission_id
+                    )
+                    VALUES (?, ?)
+                    """,
+                    (role_row["role_id"], permission_row["permission_id"]),
+                )
 
         # Seed sports
         if seed_sports:

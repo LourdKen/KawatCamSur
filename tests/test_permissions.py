@@ -4,6 +4,10 @@ import pytest
 from app.rbac import (
     ROLE_USER,
     ROLE_ADMIN,
+    ROLE_AUDITOR,
+    ROLE_SPORTS_ORGANIZER,
+    PERMISSIONS,
+    ROLE_PERMISSIONS,
     has_permission,
     is_admin,
     require_permission,
@@ -80,3 +84,63 @@ def test_unknown_role_has_no_permissions():
     }
 
     assert get_user_permissions(unknown_user) == set()
+
+@pytest.mark.parametrize(
+    "role",
+    [ROLE_USER, ROLE_ADMIN, ROLE_AUDITOR, ROLE_SPORTS_ORGANIZER],
+)
+@pytest.mark.parametrize("permission", sorted(PERMISSIONS))
+def test_complete_role_permission_matrix(role, permission):
+    user = {
+        "user_id": 10,
+        "username": f"test_{role}",
+        "role": role,
+    }
+
+    expected = permission in ROLE_PERMISSIONS[role]
+
+    assert has_permission(user, permission) is expected
+
+    if expected:
+        assert require_permission(user, permission) is True
+    else:
+        with pytest.raises(PermissionError):
+            require_permission(user, permission)
+
+
+
+def test_database_permission_changes_take_effect(monkeypatch, tmp_path):
+    import database
+
+    monkeypatch.setattr(
+        database,
+        "DB_PATH",
+        tmp_path / "rbac_test.db",
+    )
+    database.init_db(seed_sports=False)
+
+    user = {
+        "user_id": 10,
+        "username": "database_test_user",
+        "role": ROLE_USER,
+    }
+
+    assert has_permission(user, "view_dashboard")
+
+    with database.get_connection() as conn:
+        conn.execute("""
+            DELETE FROM role_permissions
+            WHERE role_id = (
+                SELECT role_id FROM roles WHERE role_name = 'user'
+            )
+            AND permission_id = (
+                SELECT permission_id
+                FROM permissions
+                WHERE permission_name = 'view_dashboard'
+            )
+        """)
+
+    assert not has_permission(user, "view_dashboard")
+
+    with pytest.raises(PermissionError):
+        require_permission(user, "view_dashboard")

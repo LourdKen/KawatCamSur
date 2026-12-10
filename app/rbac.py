@@ -1,5 +1,6 @@
-"""Role-Based Access Control (RBAC) for KawatCamSur."""
+﻿"""Role-Based Access Control (RBAC) for KawatCamSur."""
 
+import sqlite3
 from functools import wraps
 
 # User roles
@@ -8,7 +9,7 @@ ROLE_ADMIN = "admin"
 ROLE_AUDITOR = "auditor"
 ROLE_SPORTS_ORGANIZER = "sports_organizer"
 
-# Available permissions
+# Available permissions (reference constants)
 PERMISSIONS = {
     "view_dashboard",
     "view_venues",
@@ -24,7 +25,8 @@ PERMISSIONS = {
     "manage_own_sports_events",
 }
 
-# Permissions assigned to each role
+# Default permission matrix retained for compatibility and reference.
+# Runtime authorization reads assignments from the database.
 ROLE_PERMISSIONS = {
     ROLE_USER: {
         "view_dashboard",
@@ -58,14 +60,44 @@ def get_user_role(user):
 def is_admin(user):
     return get_user_role(user) == ROLE_ADMIN
 
-def has_permission(user, permission):
+def get_user_permissions(user):
+    """Return permissions assigned to the user's role in the database."""
     if not user:
-        return False
+        return set()
 
     role = get_user_role(user)
-    allowed_permissions = ROLE_PERMISSIONS.get(role, set())
+    if not role:
+        return set()
 
-    return permission in allowed_permissions
+    # Import locally to avoid unnecessary module-level coupling.
+    from database import get_connection
+
+    try:
+        with get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.permission_name
+                FROM roles r
+                JOIN role_permissions rp
+                    ON rp.role_id = r.role_id
+                JOIN permissions p
+                    ON p.permission_id = rp.permission_id
+                WHERE r.role_name = ?
+                """,
+                (role,),
+            ).fetchall()
+
+        return {row["permission_name"] for row in rows}
+
+    except sqlite3.Error:
+        # Fail closed if RBAC data cannot be read.
+        return set()
+
+def has_permission(user, permission):
+    if not user or not permission:
+        return False
+
+    return permission in get_user_permissions(user)
 
 def require_permission(user, permission):
     if not has_permission(user, permission):
@@ -89,10 +121,3 @@ def permission_required(permission):
             return function(user, *args, **kwargs)
         return wrapper
     return decorator
-
-def get_user_permissions(user):
-    if not user:
-        return set()
-
-    role = get_user_role(user)
-    return ROLE_PERMISSIONS.get(role, set()).copy()
