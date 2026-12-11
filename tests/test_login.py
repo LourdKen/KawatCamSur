@@ -1,5 +1,7 @@
-import flet as ft
-from database import authenticate_user
+﻿import flet as ft
+
+from database import authenticate_user, get_connection
+
 
 def build():
     identifier = ft.TextField(label="Username or email")

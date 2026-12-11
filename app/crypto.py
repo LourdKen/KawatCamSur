@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import secrets
 
+
 def hash_data(data):
     """Return the SHA-256 hash of a string or bytes."""
     if isinstance(data, str):

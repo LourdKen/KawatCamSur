@@ -1,6 +1,7 @@
-
+﻿
 import asyncio
 import json
+import sqlite3
 import threading
 import time
 import urllib.parse
@@ -10,8 +11,7 @@ import flet as ft
 import flet_map as ftm
 
 from app import theme
-from database import add_venue, get_or_create_sport, require_user_permission
-
+from app.viewmodels.venue_viewmodel import VenueViewModel
 
 # =====================================
 # NOMINATIM GEOCODING
@@ -108,6 +108,7 @@ async def geocode_address(query):
 def build():
 
     colors = theme.get_colors()
+    venue_viewmodel = VenueViewModel()
 
     # =====================================
     # SELECTED SPORTS AND MAP LOCATION
@@ -154,7 +155,7 @@ def build():
                 "Garchitorena", "Goa", "Lagonoy", "Libmanan",
                 "Lupi", "Magarao", "Milaor", "Minalabac",
                 "Nabua", "Ocampo", "Pamplona", "Pasacao",
-                "Presentacion", "Ragay", "Sagñay",
+                "Presentacion", "Ragay", "SagÃ±ay",
                 "San Fernando", "San Jose", "Sipocot",
                 "Siruma", "Tigaon", "Tinambac",
             ]
@@ -376,7 +377,7 @@ def build():
             marker_layer,
 
             ftm.SimpleAttribution(
-                text="© OpenStreetMap contributors"
+                text="Â© OpenStreetMap contributors"
             ),
         ],
     )
@@ -496,7 +497,7 @@ def build():
 
             geocode_status.color = colors["GREEN"]
 
-        except Exception as err:
+        except (OSError, TimeoutError, ValueError) as err:
 
             print(f"Address geocoding error: {err}")
 
@@ -600,20 +601,18 @@ def build():
 
         # VALIDATE OTHER SPORT
 
-        if "Other" in selected_sports:
+        if "Other" in selected_sports and (
+            not other_sport_field.value
+            or not other_sport_field.value.strip()
+        ):
 
-            if (
-                not other_sport_field.value
-                or not other_sport_field.value.strip()
-            ):
+            status_message.value = (
+                "Please specify the other sport."
+            )
 
-                status_message.value = (
-                    "Please specify the other sport."
-                )
-
-                status_message.color = ft.Colors.RED
-                e.page.update()
-                return
+            status_message.color = ft.Colors.RED
+            e.page.update()
+            return
 
         # VALIDATE DESCRIPTION
 
@@ -662,42 +661,30 @@ def build():
         e.page.update()
 
         try:
-
-            require_user_permission(user["user_id"], "submit_venue")
-
-            sport_ids = [
-                get_or_create_sport(s)
-                for s in submitted_sports
-            ]
-
-            add_venue(
-                name=venue_name.value.strip(),
-                added_by=user["user_id"],
-                sport_ids=sport_ids,
-                address=address.value.strip(),
+            venue_viewmodel.submit_venue(
+                user_id=user["user_id"],
+                name=venue_name.value,
                 municipality=municipality.value,
-                description=description.value.strip(),
+                address=address.value,
+                description=description.value,
                 latitude=selected_location["latitude"],
                 longitude=selected_location["longitude"],
+                selected_sports=selected_sports.copy(),
+                other_sport=other_sport_field.value,
             )
 
         except (ValueError, PermissionError) as err:
-
             status_message.value = str(err)
             status_message.color = ft.Colors.RED
-
             submit_button.disabled = False
             e.page.update()
             return
 
-        except Exception:
-
+        except sqlite3.Error:
             status_message.value = (
                 "Something went wrong while saving the venue."
             )
-
             status_message.color = ft.Colors.RED
-
             submit_button.disabled = False
             e.page.update()
             return
@@ -944,3 +931,5 @@ def build():
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )
+
+

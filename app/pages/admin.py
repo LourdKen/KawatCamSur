@@ -1,19 +1,10 @@
-﻿
+﻿import sqlite3
+
 import flet as ft
 
 from app import theme
 from app.auth import require_current_admin
-from database import (
-    list_users,
-    get_audit_records,
-    list_password_reset_requests,
-    approve_password_reset,
-    reject_password_reset,
-    set_user_active,
-    set_user_role,
-    list_venues,
-    delete_venue,
-)
+from app.viewmodels.admin_viewmodel import AdminViewModel
 
 
 def build(page):
@@ -22,6 +13,7 @@ def build(page):
     require_current_admin(page)
 
     colors = theme.get_colors()
+    admin_viewmodel = AdminViewModel()
 
     content = ft.Column(
         spacing=15,
@@ -141,7 +133,7 @@ def build(page):
             page.pop_dialog()
             try:
                 require_current_admin(page)
-                set_user_active(
+                admin_viewmodel.set_user_active(
                     user_id,
                     activate,
                     page.data["user"]["user_id"],
@@ -190,7 +182,7 @@ def build(page):
             page.pop_dialog()
             try:
                 require_current_admin(page)
-                set_user_role(
+                admin_viewmodel.set_user_role(
                     user_id,
                     new_role,
                     page.data["user"]["user_id"],
@@ -237,7 +229,7 @@ def build(page):
             try:
                 require_current_admin(page)
 
-                delete_venue(
+                admin_viewmodel.delete_venue(
                     venue_id,
                     page.data["user"]["user_id"],
                 )
@@ -256,7 +248,7 @@ def build(page):
                 )
                 refresh()
 
-            except Exception:
+            except sqlite3.Error:
                 show_message(
                     "Deletion Failed",
                     "An unexpected error occurred. Please try again.",
@@ -307,32 +299,18 @@ def build(page):
 
             admin_id = page.data["user"]["user_id"]
 
-            users = list_users(admin_id)
+            users = admin_viewmodel.get_users(admin_id)
 
-            requests = list_password_reset_requests(
-                admin_id
-            )
+            requests = admin_viewmodel.get_password_reset_requests(admin_id)
 
-            records = get_audit_records(
-                admin_id,
-                limit=None,
-            )
+            records = admin_viewmodel.get_audit_records(admin_id, limit=None)
 
             # Get all venue statuses for administration.
-            approved_venues = list_venues(
-                status="approved",
-                admin_id=admin_id,
-            )
+            approved_venues = admin_viewmodel.get_venues("approved", admin_id)
 
-            pending_venues = list_venues(
-                status="pending",
-                admin_id=admin_id,
-            )
+            pending_venues = admin_viewmodel.get_venues("pending", admin_id)
 
-            rejected_venues = list_venues(
-                status="rejected",
-                admin_id=admin_id,
-            )
+            rejected_venues = admin_viewmodel.get_venues("rejected", admin_id)
 
             venues = (
                 approved_venues
@@ -821,7 +799,7 @@ def build(page):
                             try:
                                 require_current_admin(page)
 
-                                code = approve_password_reset(
+                                code = admin_viewmodel.approve_password_reset(
                                     reset_id,
                                     page.data["user"]["user_id"],
                                 )
@@ -871,7 +849,7 @@ def build(page):
                             try:
                                 require_current_admin(page)
 
-                                reject_password_reset(
+                                admin_viewmodel.reject_password_reset(
                                     reset_id,
                                     page.data["user"]["user_id"],
                                 )
@@ -1278,3 +1256,6 @@ def build(page):
         bgcolor=colors["BG"],
         content=content,
     )
+
+
+

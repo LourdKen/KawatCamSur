@@ -1,11 +1,10 @@
-import asyncio
+﻿import asyncio
+import sqlite3
+
 import flet as ft
-from database import (
-    authenticate_user,
-    request_password_reset,
-    complete_password_reset,
-    LoginLockedError,
-)
+
+from app.viewmodels.auth_viewmodel import AuthViewModel
+from database import LoginLockedError
 
 # =====================================
 # KAWATCAMSUR COLORS
@@ -32,6 +31,8 @@ def build(on_signup=None, on_success=None):
     on_success - called with the user dict after a valid login, e.g. to open
                  the dashboard. If not given, a welcome message is shown.
     """
+
+    auth_viewmodel = AuthViewModel()
 
     # =================================
     # INPUT FIELDS
@@ -121,7 +122,7 @@ def build(on_signup=None, on_success=None):
                 reset_email.update()
                 return
 
-            request_password_reset(email)
+            auth_viewmodel.request_password_reset(email)
 
             page.pop_dialog()
             page.show_dialog(
@@ -204,12 +205,12 @@ def build(on_signup=None, on_success=None):
                 return
 
             try:
-                success = complete_password_reset(token, password)
+                success = auth_viewmodel.complete_password_reset(token, password)
             except ValueError as ex:
                 new_password.error_text = str(ex)
                 new_password.update()
                 return
-            except Exception:
+            except sqlite3.Error:
                 page.show_dialog(
                     ft.SnackBar(
                         content=ft.Text(
@@ -278,7 +279,7 @@ def build(on_signup=None, on_success=None):
 
         # Authenticate and handle temporary account lockout.
         try:
-            user = authenticate_user(email, password)
+            user = auth_viewmodel.login(email, password)
         except LoginLockedError as error:
             if not countdown_active:
                 page.run_task(
@@ -502,4 +503,7 @@ def build(on_signup=None, on_success=None):
             ],
         ),
     )
+
+
+
 

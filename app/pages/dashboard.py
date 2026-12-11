@@ -1,8 +1,7 @@
-import flet as ft
+﻿import flet as ft
 
-from database import get_dashboard_data
 from app import theme
-
+from app.viewmodels.dashboard_viewmodel import DashboardViewModel
 
 # ==================================================
 # KAWATCAMSUR DASHBOARD
@@ -458,7 +457,8 @@ def build(
     # DATABASE DATA
     # ----------------------------------------------
 
-    dashboard_data = get_dashboard_data()
+    dashboard_viewmodel = DashboardViewModel()
+    dashboard_data = dashboard_viewmodel.get_dashboard_data()
 
     dashboard_stats = dashboard_data["stats"]
     database_posts = dashboard_data["posts"]
@@ -886,3 +886,4 @@ def build(
             expand=True,
         ),
     )
+

@@ -1,6 +1,8 @@
 
 import pytest
+
 import database
+
 
 @pytest.fixture
 def partner_users(tmp_path, monkeypatch):

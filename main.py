@@ -1,4 +1,6 @@
 ﻿
+import sqlite3
+
 import flet as ft
 
 from app import theme
@@ -7,32 +9,30 @@ from app.auth import (
     require_current_permission,
 )
 from app.pages import (
-    dashboard,
     about,
-    partner_finder,
-    venues,
-    venue_recommendations,
-    profile,
-    login,
-    signup,
     admin,
     auditor,
+    dashboard,
+    login,
+    partner_finder,
+    profile,
+    signup,
     sports_events,
+    venue_recommendations,
+    venues,
 )
 from database import (
-    init_db,
-    get_connection,
+    create_user_session,
     get_user,
     get_user_sports,
-    create_user_session,
-    revoke_session_token,
+    init_db,
     list_received_connection_requests,
     list_sent_connection_updates,
     mark_connection_requests_read,
     mark_sent_connection_updates_read,
     respond_to_connection_request,
+    revoke_session_token,
 )
-
 
 # ==================================================
 # APP CONFIGURATION
@@ -143,7 +143,7 @@ def is_profile_complete(user_id):
 
         return has_skill_level
 
-    except Exception as error:
+    except sqlite3.Error as error:
         print("Unable to check profile completion:", error)
         return False
 
@@ -198,7 +198,7 @@ def main(page: ft.Page):
                 for item in requests
             ]
 
-        except Exception as error:
+        except sqlite3.Error as error:
             print("Unable to load incoming notifications:", error)
             return []
 
@@ -220,7 +220,7 @@ def main(page: ft.Page):
                 for item in updates
             ]
 
-        except Exception as error:
+        except sqlite3.Error as error:
             print("Unable to load response notifications:", error)
             return []
 
@@ -313,7 +313,7 @@ def main(page: ft.Page):
                 )
             )
 
-        except Exception as error:
+        except sqlite3.Error as error:
             print("Unexpected notification error:", error)
 
     # ==================================================
@@ -513,7 +513,7 @@ def main(page: ft.Page):
             mark_connection_requests_read(user_id)
             mark_response_notifications_read()
 
-        except Exception as error:
+        except sqlite3.Error as error:
             print("Unable to mark notifications as read:", error)
 
         if app_started:
@@ -1340,3 +1340,4 @@ ft.run(
     main,
     assets_dir="assets",
 )
+

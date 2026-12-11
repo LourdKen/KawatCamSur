@@ -1,6 +1,10 @@
+﻿
+import sqlite3
+
 import flet as ft
+
 from app import theme
-from database import get_user, get_user_sports, save_user_profile
+from app.viewmodels.profile_viewmodel import ProfileViewModel
 
 
 def build(
@@ -12,6 +16,7 @@ def build(
     on_profile_saved=None,
 ):
     colors = theme.get_colors()
+    profile_viewmodel = ProfileViewModel()
 
     # =====================================
     # LOAD SAVED PROFILE
@@ -27,30 +32,18 @@ def build(
     }
 
     load_error = None
-    saved_sports = []
 
     if user_id:
         try:
-            user = get_user(user_id)
-
-            if user:
-                profile_data["name"] = user.get("full_name") or ""
-                profile_data["email"] = user.get("email") or ""
-                profile_data["location"] = user.get("municipality") or ""
-                profile_data["bio"] = user.get("bio") or ""
-
-            saved_sports = get_user_sports(user_id)
-
-            profile_data["sports"] = [
-                sport["name"] for sport in saved_sports
-            ]
-
-            if saved_sports:
-                profile_data["skill"] = (
-                    saved_sports[0]["skill_level"].capitalize()
+            profile_data, _ = (
+                profile_viewmodel.load_profile(
+                    user_id,
+                    email,
+                    full_name,
                 )
+            )
 
-        except Exception:
+        except sqlite3.Error:
             load_error = True
 
     selected_sports = profile_data["sports"].copy()
@@ -120,8 +113,6 @@ def build(
         "Cycling",
     ]
 
-    # Include previously saved sports that are not
-    # part of the original checkbox list.
     additional_sports = [
         sport for sport in selected_sports
         if sport.lower() not in [
@@ -322,7 +313,7 @@ def build(
             return
 
         try:
-            save_user_profile(
+            profile_viewmodel.save_profile(
                 user_id=user_id,
                 acting_user_id=acting_user_id,
                 full_name=new_name,
@@ -352,8 +343,7 @@ def build(
             if on_profile_saved:
                 on_profile_saved()
 
-        except Exception:
-
+        except sqlite3.Error:
             status_message.value = (
                 "Unable to save profile. Please try again."
             )
@@ -517,3 +507,4 @@ def build(
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )
+

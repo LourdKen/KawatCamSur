@@ -1,15 +1,10 @@
+﻿import sqlite3
+
 import flet as ft
 
 from app import theme
 from app.auth import require_current_permission
-from database import (
-    list_sports,
-    list_published_sports_events,
-    list_own_sports_events,
-    create_sports_event,
-    update_sports_event,
-    delete_sports_event,
-)
+from app.viewmodels.sports_events_viewmodel import SportsEventsViewModel
 
 
 def build(page):
@@ -17,6 +12,7 @@ def build(page):
     user_id = user["user_id"]
     role = user["role"]
     colors = theme.get_colors()
+    sports_events_viewmodel = SportsEventsViewModel()
 
     can_manage = role in ("sports_organizer", "admin")
 
@@ -31,8 +27,8 @@ def build(page):
     status_text = ft.Text(size=13, color=colors["MUTED"])
 
     try:
-        sports = list_sports()
-    except Exception:
+        sports = sports_events_viewmodel.get_sports()
+    except sqlite3.Error:
         sports = []
 
     def show_message(message, title="Sports Events"):
@@ -62,7 +58,7 @@ def build(page):
                 color=colors["WHITE"],
             ),
             ft.Text(
-                f'{event["sport"]} • {event_type}',
+                f'{event["sport"]} â€¢ {event_type}',
                 size=13,
                 color=colors["GREEN"],
             ),
@@ -143,7 +139,7 @@ def build(page):
 
     def refresh():
         try:
-            published = list_published_sports_events()
+            published = sports_events_viewmodel.get_published_events()
             event_list.controls.clear()
 
             if published:
@@ -160,7 +156,7 @@ def build(page):
                 )
 
             if can_manage:
-                managed = list_own_sports_events(user_id)
+                managed = sports_events_viewmodel.get_own_events(user_id)
                 management_list.controls.clear()
 
                 if managed:
@@ -177,7 +173,7 @@ def build(page):
                     )
 
             status_text.value = ""
-        except Exception:
+        except sqlite3.Error:
             status_text.value = "Unable to load sports events. Please try again."
 
         page.update()
@@ -271,14 +267,14 @@ def build(page):
                 }
 
                 if editing:
-                    update_sports_event(
+                    sports_events_viewmodel.update_event(
                         event_id=existing["event_id"],
                         acting_user_id=user_id,
                         status=status_dropdown.value,
                         **values,
                     )
                 else:
-                    create_sports_event(
+                    sports_events_viewmodel.create_event(
                         acting_user_id=user_id,
                         **values,
                     )
@@ -293,7 +289,7 @@ def build(page):
 
             except (ValueError, PermissionError) as error:
                 show_message(str(error), "Unable to Save Event")
-            except Exception:
+            except sqlite3.Error:
                 show_message(
                     "The event could not be saved. Please check the details.",
                     "Unable to Save Event",
@@ -345,7 +341,7 @@ def build(page):
     def confirm_delete(event):
         def apply_delete(e):
             try:
-                delete_sports_event(
+                sports_events_viewmodel.delete_event(
                     event["event_id"],
                     acting_user_id=user_id,
                 )
@@ -355,7 +351,7 @@ def build(page):
             except PermissionError as error:
                 page.pop_dialog()
                 show_message(str(error), "Unable to Delete Event")
-            except Exception:
+            except sqlite3.Error:
                 page.pop_dialog()
                 show_message("The event could not be deleted. Please try again.", "Unable to Delete Event")
 
@@ -432,3 +428,6 @@ def build(page):
 
     refresh()
     return content
+
+
+

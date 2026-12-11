@@ -1,11 +1,10 @@
-﻿import flet as ft
+﻿import sqlite3
+
+import flet as ft
 
 from app import theme
 from app.auth import require_current_permission
-from database import (
-    get_audit_records_for_auditor,
-    list_users_for_auditor,
-)
+from app.viewmodels.auditor_viewmodel import AuditorViewModel
 
 
 def build(page):
@@ -13,6 +12,7 @@ def build(page):
 
     user = require_current_permission(page, "view_audit_logs")
     auditor_id = user["user_id"]
+    auditor_viewmodel = AuditorViewModel()
     colors = theme.get_colors()
 
     content = ft.Column(
@@ -439,25 +439,22 @@ def build(page):
 
         except PermissionError:
             raise
-        except Exception:
-            pass  # Keep internal exception details out of terminal output.
+        except sqlite3.Error:
+            # Keep internal exception details out of terminal output.
             show_message("Unable to display audit history.")
 
     def load_records():
         nonlocal records, users
 
         try:
-            records = get_audit_records_for_auditor(
-                auditor_id,
-                limit=None,
-            )
-            users = list_users_for_auditor(auditor_id)
+            records = auditor_viewmodel.get_audit_records(auditor_id, limit=None)
+            users = auditor_viewmodel.get_users(auditor_id)
             refresh()
 
         except PermissionError:
             raise
-        except Exception:
-            pass  # Keep internal exception details out of terminal output.
+        except sqlite3.Error:
+            # Keep internal exception details out of terminal output.
             show_message("Unable to load audit records.")
 
     audit_search.on_change = lambda e: refresh()
@@ -471,3 +468,6 @@ def build(page):
         bgcolor=colors["BG"],
         content=content,
     )
+
+
+

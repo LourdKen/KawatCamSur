@@ -2,17 +2,17 @@
 import pytest
 
 from app.rbac import (
-    ROLE_USER,
+    PERMISSIONS,
     ROLE_ADMIN,
     ROLE_AUDITOR,
-    ROLE_SPORTS_ORGANIZER,
-    PERMISSIONS,
     ROLE_PERMISSIONS,
+    ROLE_SPORTS_ORGANIZER,
+    ROLE_USER,
+    get_user_permissions,
     has_permission,
     is_admin,
     require_permission,
     require_role,
-    get_user_permissions,
 )
 
 

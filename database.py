@@ -1,4 +1,4 @@
-
+﻿
 """
 KawatCamSur - database helper module (SQLite).
 
@@ -8,15 +8,16 @@ Usage:
 """
 
 import hashlib
+import hmac
 import json
 import os
 import re
-import bcrypt
-import hmac
 import secrets
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import bcrypt
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -782,21 +783,19 @@ def get_login_records(acting_user_id, limit=50):
 def get_audit_records(acting_user_id, limit=100, account_id=None):
     require_admin_user(acting_user_id)
 
-    if account_id is not None:
-        if (
-            not isinstance(account_id, int)
-            or isinstance(account_id, bool)
-            or account_id <= 0
-        ):
-            raise ValueError("Invalid account ID.")
+    if account_id is not None and (
+        not isinstance(account_id, int)
+        or isinstance(account_id, bool)
+        or account_id <= 0
+    ):
+        raise ValueError("Invalid account ID.")
 
-    if limit is not None:
-        if (
-            not isinstance(limit, int)
-            or isinstance(limit, bool)
-            or limit <= 0
-        ):
-            raise ValueError("Limit must be a positive integer or None.")
+    if limit is not None and (
+        not isinstance(limit, int)
+        or isinstance(limit, bool)
+        or limit <= 0
+    ):
+        raise ValueError("Limit must be a positive integer or None.")
 
     query = """
         SELECT
@@ -910,15 +909,14 @@ def get_audit_records_for_auditor(acting_user_id, limit=100):
         ):
             raise PermissionError("Auditor access required.")
 
-        if limit is not None:
-            if (
-                not isinstance(limit, int)
-                or isinstance(limit, bool)
-                or limit <= 0
-            ):
-                raise ValueError(
-                    "Limit must be a positive integer or None."
-                )
+        if limit is not None and (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or limit <= 0
+        ):
+            raise ValueError(
+                "Limit must be a positive integer or None."
+            )
 
         query = """
             SELECT
@@ -1034,9 +1032,8 @@ def authenticate_user(username_or_email, password):
     user = None
     user_id = None
     locked_remaining = None
-    newly_locked = False
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     with get_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -1058,11 +1055,11 @@ def authenticate_user(username_or_email, password):
 
             if locked_until:
                 lock_time = datetime.fromisoformat(
-                    locked_until.replace("Z", "+00:00")
+                    locked_until
                 )
 
                 if lock_time.tzinfo is None:
-                    lock_time = lock_time.replace(tzinfo=timezone.utc)
+                    lock_time = lock_time.replace(tzinfo=UTC)
 
                 if lock_time > now:
                     locked_remaining = (
@@ -1128,7 +1125,6 @@ def authenticate_user(username_or_email, password):
                         )
 
                         locked_remaining = LOGIN_LOCKOUT_SECONDS
-                        newly_locked = True
 
                     else:
                         conn.execute(
@@ -1519,7 +1515,7 @@ def _validate_sports_event(
         raise ValueError("Event location is required.")
 
     if not isinstance(event_date, str):
-        raise ValueError("Event date must use YYYY-MM-DD format.")
+        raise ValueError("Event date must use YYYY-MM-DD format.")  # noqa: TRY004
 
     event_date = event_date.strip()
     try:
@@ -1530,7 +1526,7 @@ def _validate_sports_event(
         raise ValueError("Event date must be a valid YYYY-MM-DD date.")
 
     if not isinstance(start_time, str):
-        raise ValueError("Start time must use HH:MM format.")
+        raise ValueError("Start time must use HH:MM format.")  # noqa: TRY004
 
     start_time = start_time.strip()
     try:
@@ -2352,7 +2348,7 @@ def add_recommendation(
     require_existing_user(acting_user_id)
 
     if not isinstance(rating, int) or isinstance(rating, bool):
-        raise ValueError("Rating must be an integer.")
+        raise ValueError("Rating must be an integer.")  # noqa: TRY004
 
     if not 1 <= rating <= 5:
         raise ValueError(
@@ -2554,7 +2550,7 @@ def respond_to_join(
     require_existing_user(acting_user_id)
 
     if not isinstance(accept, bool):
-        raise ValueError(
+        raise ValueError(  # noqa: TRY004
             "Response must be True or False."
         )
 
@@ -2910,19 +2906,19 @@ def approve_password_reset(
                 "Request not found or it is no longer pending."
             )
 
-        user_id = conn.execute("""
-            SELECT user_id
-            FROM password_reset_requests
-            WHERE reset_id = ?
-        """, (reset_id,)).fetchone()["user_id"]
+        user_id = conn.execute(
+            "SELECT user_id FROM password_reset_requests WHERE reset_id = ?",
+            (reset_id,),
+        ).fetchone()["user_id"]
 
-    log_event(
-        "password_reset_approved",
-        admin_id,
-        "password_reset",
-        reset_id,
-        f"Approved recovery request for user ID {user_id}.",
-    )
+        _insert_audit_event(
+            conn,
+            admin_id,
+            "password_reset_approved",
+            "password_reset",
+            reset_id,
+            f"Approved recovery request for user ID {user_id}.",
+        )
 
     return token
 
@@ -2949,11 +2945,6 @@ def reject_password_reset(reset_id, admin_id):
                 "Request not found or it is no longer pending."
             )
 
-        user_id = conn.execute("""
-            SELECT user_id
-            FROM password_reset_requests
-            WHERE reset_id = ?
-        """, (reset_id,)).fetchone()["user_id"]
 
     log_event(
         "password_reset_rejected",
@@ -3377,3 +3368,10 @@ if __name__ == "__main__":
 
     print("Database ready at:", DB_PATH)
     print("Stats:", get_dashboard_stats())
+
+
+
+
+
+
+

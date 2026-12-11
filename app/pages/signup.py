@@ -1,8 +1,9 @@
-import re
+﻿import re
 import secrets
 
 import flet as ft
-from database import register_user
+
+from app.viewmodels.auth_viewmodel import AuthViewModel
 
 # =====================================
 # KAWATCAMSUR COLORS
@@ -39,6 +40,8 @@ def build(on_login=None):
     on_login - called after a successful signup and when "Login" is clicked,
                so the app can go back to the login screen.
     """
+
+    auth_viewmodel = AuthViewModel()
 
     # =================================
     # INPUT FIELDS
@@ -124,12 +127,12 @@ def build(on_login=None):
             show_error("Passwords do not match.")
             return
 
-        # register_user() hashes the password, saves the user in the database
+        # auth_viewmodel.register() hashes the password, saves the user in the database
         # and writes a 'register' record in audit_events.
         created = False
         for attempt in range(5):
             try:
-                register_user(
+                auth_viewmodel.register(
                     _make_username(email, attempt),
                     email,
                     password,

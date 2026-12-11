@@ -7,7 +7,6 @@ from app.rbac import (
     require_permission,
     require_role,
 )
-
 from database import validate_user_session
 
 

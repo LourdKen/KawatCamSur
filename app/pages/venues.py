@@ -1,4 +1,4 @@
-
+﻿
 import asyncio
 import json
 import threading
@@ -10,8 +10,7 @@ import flet as ft
 import flet_map as ftm
 
 from app import theme
-from database import list_venues
-
+from app.viewmodels.venue_viewmodel import VenueViewModel
 
 # =====================================
 # NOMINATIM GEOCODING CACHE AND LIMITER
@@ -99,6 +98,7 @@ async def geocode_address(address):
 
 def build():
     colors = theme.get_colors()
+    venue_viewmodel = VenueViewModel()
 
     # =====================================
     # SPORTS VENUE DATA
@@ -168,42 +168,9 @@ def build():
 
     DEFAULT_CENTER = (13.58, 123.28)
 
-    def load_saved_venues():
-        saved = []
-
-        for row in list_venues():
-            lat = row["latitude"]
-            lon = row["longitude"]
-
-            if lat is None or lon is None:
-                lat, lon = DEFAULT_CENTER
-
-            parts = [
-                p for p in (
-                    row["address"],
-                    row["municipality"],
-                ) if p
-            ]
-
-            saved.append({
-                "name": row["name"],
-                "location": ", ".join(parts) or "Camarines Sur",
-                "sports": [
-                    s.strip()
-                    for s in (row["sports"] or "").split(",")
-                    if s.strip()
-                ],
-                "description": (
-                    row["description"]
-                    or "No description provided."
-                ),
-                "latitude": lat,
-                "longitude": lon,
-            })
-
-        return saved
-
-    venues = demo_venues + load_saved_venues()
+    venues = demo_venues + venue_viewmodel.get_approved_venues(
+        DEFAULT_CENTER
+    )
 
     # =====================================
     # SPORT FILTER CATEGORIES
@@ -389,7 +356,7 @@ def build():
             ),
             marker_layer,
             ftm.SimpleAttribution(
-                text="© OpenStreetMap contributors"
+                text="Â© OpenStreetMap contributors"
             ),
         ],
     )
@@ -559,7 +526,7 @@ def build():
                 zoom=14,
             )
 
-        except Exception as error:
+        except (OSError, TimeoutError, ValueError) as error:
             print(f"Geocoding error: {error}")
 
             geocode_status.value = (
@@ -901,3 +868,5 @@ def build():
     update_results()
 
     return page_container
+
+

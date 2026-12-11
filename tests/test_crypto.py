@@ -1,6 +1,6 @@
 import pytest
 
-from app.crypto import hash_data, verify_hash, generate_token
+from app.crypto import generate_token, hash_data, verify_hash
 
 
 def test_hash_data_accepts_string_and_bytes():

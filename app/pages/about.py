@@ -1,7 +1,7 @@
 
 import flet as ft
-from app import theme
 
+from app import theme
 
 # ==================================================
 # SECTION HEADER

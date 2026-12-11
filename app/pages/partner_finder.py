@@ -1,13 +1,10 @@
+﻿
+import sqlite3
 
 import flet as ft
-from app import theme
-from database import (
-    get_connection,
-    list_partner_profiles,
-    create_connection_request,
-    respond_to_connection_request,
-)
 
+from app import theme
+from app.viewmodels.partner_finder_viewmodel import PartnerFinderViewModel
 
 # =====================================
 # CAMARINES SUR LOCATIONS
@@ -21,7 +18,7 @@ LOCATIONS = [
     "Goa", "Iriga City", "Lagonoy", "Libmanan", "Lupi",
     "Magarao", "Milaor", "Minalabac", "Nabua", "Naga City",
     "Ocampo", "Pamplona", "Pasacao", "Pili", "Presentacion",
-    "Ragay", "Sagñay", "San Fernando", "San Jose",
+    "Ragay", "SagÃ±ay", "San Fernando", "San Jose",
     "Sipocot", "Siruma", "Tigaon", "Tinambac",
 ]
 
@@ -54,6 +51,7 @@ SPORTS = [
 def build(current_user_id=None):
 
     colors = theme.get_colors()
+    partner_finder_viewmodel = PartnerFinderViewModel()
 
     # ---------------------------------
     # LOAD REGISTERED PLAYERS
@@ -63,7 +61,7 @@ def build(current_user_id=None):
     database_error = False
 
     try:
-        profile_rows = list_partner_profiles(current_user_id)
+        profile_rows = partner_finder_viewmodel.get_partner_profiles(current_user_id)
         grouped_players = {}
 
         for row in profile_rows:
@@ -84,8 +82,7 @@ def build(current_user_id=None):
                     "skills": [],
                 }
 
-            if row["sport"]:
-                if row["sport"] not in grouped_players[player_id]["sports"]:
+            if row["sport"] and row["sport"] not in grouped_players[player_id]["sports"]:
                     grouped_players[player_id]["sports"].append(
                         row["sport"]
                     )
@@ -112,7 +109,7 @@ def build(current_user_id=None):
                 "registered": True,
             })
 
-    except Exception:
+    except (sqlite3.Error, ValueError, PermissionError):
         database_error = True
 
     players = registered_players
@@ -247,58 +244,10 @@ def build(current_user_id=None):
     # =================================
 
     def get_relationship(player_id):
-
-        if current_user_id is None:
-            return "none", None
-
-        if player_id == current_user_id:
-            return "self", None
-
-        conn = get_connection()
-
-        try:
-            row = conn.execute(
-                """
-                SELECT request_id, sender_id, receiver_id, status
-                FROM connection_requests
-                WHERE (
-                    sender_id = ? AND receiver_id = ?
-                )
-                OR (
-                    sender_id = ? AND receiver_id = ?
-                )
-                ORDER BY request_id DESC
-                """,
-                (
-                    current_user_id,
-                    player_id,
-                    player_id,
-                    current_user_id,
-                ),
-            ).fetchall()
-
-            for request in row:
-                if request["status"] == "accepted":
-                    return "connected", request["request_id"]
-
-            for request in row:
-                if (
-                    request["status"] == "pending"
-                    and request["receiver_id"] == current_user_id
-                ):
-                    return "incoming", request["request_id"]
-
-            for request in row:
-                if (
-                    request["status"] == "pending"
-                    and request["sender_id"] == current_user_id
-                ):
-                    return "sent", request["request_id"]
-
-            return "none", None
-
-        finally:
-            conn.close()
+        return partner_finder_viewmodel.get_relationship(
+            current_user_id,
+            player_id,
+        )
 
     # =================================
     # PUBLIC PROFILE DIALOG
@@ -334,7 +283,7 @@ def build(current_user_id=None):
                 return
 
             try:
-                create_connection_request(
+                partner_finder_viewmodel.send_connection_request(
                     current_user_id,
                     player["user_id"],
                 )
@@ -351,7 +300,7 @@ def build(current_user_id=None):
                 status_text.color = ft.Colors.RED
                 e.page.update()
 
-            except Exception:
+            except sqlite3.Error:
                 status_text.value = "Unable to send request."
                 status_text.color = ft.Colors.RED
                 e.page.update()
@@ -359,7 +308,7 @@ def build(current_user_id=None):
         def respond(action, e):
 
             try:
-                respond_to_connection_request(
+                partner_finder_viewmodel.respond_to_request(
                     authenticated_receiver_id=current_user_id,
                     request_id=request_id,
                     decision=action,
@@ -374,7 +323,7 @@ def build(current_user_id=None):
 
                 refresh_profile(e)
 
-            except Exception:
+            except (sqlite3.Error, ValueError, PermissionError):
                 status_text.value = "Unable to process request."
                 status_text.color = ft.Colors.RED
                 e.page.update()
@@ -382,7 +331,7 @@ def build(current_user_id=None):
         if relationship == "connected":
             connection_controls = [
                 ft.Text(
-                    "✓ Connected",
+                    "âœ“ Connected",
                     color=colors["GREEN"],
                     weight=ft.FontWeight.BOLD,
                 )
@@ -575,7 +524,7 @@ def build(current_user_id=None):
                 return
 
             try:
-                create_connection_request(
+                partner_finder_viewmodel.send_connection_request(
                     current_user_id,
                     player["user_id"],
                 )
@@ -592,7 +541,7 @@ def build(current_user_id=None):
                 status_text.color = ft.Colors.RED
                 e.page.update()
 
-            except Exception:
+            except sqlite3.Error:
                 status_text.value = "Unable to send connection request."
                 status_text.color = ft.Colors.RED
                 e.page.update()
@@ -600,7 +549,7 @@ def build(current_user_id=None):
         def respond(action, e):
 
             try:
-                respond_to_connection_request(
+                partner_finder_viewmodel.respond_to_request(
                     authenticated_receiver_id=current_user_id,
                     request_id=request_id,
                     decision=action,
@@ -615,7 +564,7 @@ def build(current_user_id=None):
 
                 refresh_players()
 
-            except Exception:
+            except (sqlite3.Error, ValueError, PermissionError):
                 status_text.value = "Unable to process request."
                 status_text.color = ft.Colors.RED
                 e.page.update()
@@ -623,7 +572,7 @@ def build(current_user_id=None):
         if relationship == "connected":
 
             connection_button = ft.TextButton(
-                "✓ Connected",
+                "âœ“ Connected",
                 style=ft.ButtonStyle(
                     color=colors["GREEN"],
                 ),
@@ -1075,3 +1024,6 @@ def build(current_user_id=None):
             ],
         ),
     )
+
+
+
