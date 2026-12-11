@@ -112,8 +112,7 @@ def build(current_user_id=None):
                 "registered": True,
             })
 
-    except Exception as error:
-        print("Unable to load registered players:", error)
+    except Exception:
         database_error = True
 
     players = registered_players
@@ -352,8 +351,7 @@ def build(current_user_id=None):
                 status_text.color = ft.Colors.RED
                 e.page.update()
 
-            except Exception as error:
-                print("Connection request error:", error)
+            except Exception:
                 status_text.value = "Unable to send request."
                 status_text.color = ft.Colors.RED
                 e.page.update()
@@ -376,8 +374,7 @@ def build(current_user_id=None):
 
                 refresh_profile(e)
 
-            except Exception as error:
-                print("Unable to respond to request:", error)
+            except Exception:
                 status_text.value = "Unable to process request."
                 status_text.color = ft.Colors.RED
                 e.page.update()
@@ -595,8 +592,7 @@ def build(current_user_id=None):
                 status_text.color = ft.Colors.RED
                 e.page.update()
 
-            except Exception as error:
-                print("Connection request error:", error)
+            except Exception:
                 status_text.value = "Unable to send connection request."
                 status_text.color = ft.Colors.RED
                 e.page.update()
@@ -619,8 +615,7 @@ def build(current_user_id=None):
 
                 refresh_players()
 
-            except Exception as error:
-                print("Connection response error:", error)
+            except Exception:
                 status_text.value = "Unable to process request."
                 status_text.color = ft.Colors.RED
                 e.page.update()

@@ -212,3 +212,94 @@ def test_inactive_organizer_cannot_create_event(event_test_users):
             organizer_id,
             event_test_users["sport_id"],
         )
+
+def test_sports_event_operations_require_database_permissions(event_test_users):
+    organizer_id = event_test_users["organizer_id"]
+    sport_id = event_test_users["sport_id"]
+
+    with database.get_connection() as conn:
+        conn.execute("""
+            DELETE FROM role_permissions
+            WHERE role_id = (
+                SELECT role_id FROM roles
+                WHERE role_name = 'sports_organizer'
+            )
+            AND permission_id = (
+                SELECT permission_id FROM permissions
+                WHERE permission_name = 'create_sports_events'
+            )
+        """)
+
+    with pytest.raises(PermissionError):
+        create_test_event(organizer_id, sport_id)
+
+    with database.get_connection() as conn:
+        conn.execute("""
+            DELETE FROM role_permissions
+            WHERE role_id = (
+                SELECT role_id FROM roles
+                WHERE role_name = 'sports_organizer'
+            )
+            AND permission_id = (
+                SELECT permission_id FROM permissions
+                WHERE permission_name = 'manage_own_sports_events'
+            )
+        """)
+
+    with pytest.raises(PermissionError):
+        database.list_own_sports_events(organizer_id)
+
+
+@pytest.mark.parametrize("event_date", [
+    "2026-02-30",
+    "20-12-2026",
+    "",
+])
+def test_create_event_rejects_invalid_dates(event_test_users, event_date):
+    with pytest.raises(ValueError):
+        database.create_sports_event(
+            acting_user_id=event_test_users["organizer_id"],
+            title="Invalid Date Event",
+            sport_id=event_test_users["sport_id"],
+            event_type="tournament",
+            location="Test Sports Complex",
+            event_date=event_date,
+            start_time="09:00",
+        )
+
+
+@pytest.mark.parametrize("start_time", [
+    "25:00",
+    "9:00 AM",
+    "",
+])
+def test_create_event_rejects_invalid_start_times(
+    event_test_users, start_time
+):
+    with pytest.raises(ValueError):
+        database.create_sports_event(
+            acting_user_id=event_test_users["organizer_id"],
+            title="Invalid Time Event",
+            sport_id=event_test_users["sport_id"],
+            event_type="tournament",
+            location="Test Sports Complex",
+            event_date="2026-12-20",
+            start_time=start_time,
+        )
+
+
+@pytest.mark.parametrize("end_time", ["09:00", "08:59", "25:00"])
+def test_create_event_rejects_invalid_end_times(
+    event_test_users, end_time
+):
+    with pytest.raises(ValueError):
+        database.create_sports_event(
+            acting_user_id=event_test_users["organizer_id"],
+            title="Invalid End Time Event",
+            sport_id=event_test_users["sport_id"],
+            event_type="tournament",
+            location="Test Sports Complex",
+            event_date="2026-12-20",
+            start_time="09:00",
+            end_time=end_time,
+        )

@@ -302,6 +302,14 @@ def build(page):
                                     size=11,
                                 ),
                                 ft.Text(
+                                    "Integrity: "
+                                    + record.get(
+                                        "integrity_status", "unknown"
+                                    ).replace("_", " ").title(),
+                                    color=colors["MUTED"],
+                                    size=11,
+                                ),
+                                ft.Text(
                                     record.get("details")
                                     or "No additional details.",
                                     color=colors["MUTED"],
@@ -431,8 +439,8 @@ def build(page):
 
         except PermissionError:
             raise
-        except Exception as error:
-            print("Unable to refresh auditor history:", error)
+        except Exception:
+            pass  # Keep internal exception details out of terminal output.
             show_message("Unable to display audit history.")
 
     def load_records():
@@ -448,8 +456,8 @@ def build(page):
 
         except PermissionError:
             raise
-        except Exception as error:
-            print("Unable to load auditor records:", error)
+        except Exception:
+            pass  # Keep internal exception details out of terminal output.
             show_message("Unable to load audit records.")
 
     audit_search.on_change = lambda e: refresh()

@@ -77,6 +77,22 @@ def test_revoked_session_is_rejected(session_users):
     assert database.validate_user_session(token) is None
 
 
+
+def test_expired_session_is_rejected(session_users):
+    token = database.create_user_session(session_users["user_id"])
+
+    with database.get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE user_sessions
+            SET expires_at = '2000-01-01 00:00:00'
+            WHERE user_id = ?
+            """,
+            (session_users["user_id"],),
+        )
+
+    assert database.validate_user_session(token) is None
+
 def test_admin_can_list_and_revoke_sessions(session_users):
     token = database.create_user_session(session_users["user_id"])
 
@@ -177,3 +193,15 @@ def test_auth_rejects_missing_session_token(session_users):
         require_current_user(page)
 
     assert "user" not in page.data
+
+def test_inactive_account_cannot_create_session(session_users):
+    user_id = session_users["user_id"]
+
+    with database.get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET is_active = 0 WHERE user_id = ?",
+            (user_id,),
+        )
+
+    with pytest.raises(PermissionError):
+        database.create_user_session(user_id)

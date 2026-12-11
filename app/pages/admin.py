@@ -256,10 +256,10 @@ def build(page):
                 )
                 refresh()
 
-            except Exception as ex:
+            except Exception:
                 show_message(
                     "Deletion Failed",
-                    f"An unexpected error occurred: {ex}",
+                    "An unexpected error occurred. Please try again.",
                 )
                 refresh()
 
@@ -1123,6 +1123,14 @@ def build(page):
                                 ),
                                 ft.Text(
                                     f"Date: {record['created_at']}",
+                                    color=colors["MUTED"],
+                                    size=11,
+                                ),
+                                ft.Text(
+                                    "Integrity: "
+                                    + record.get(
+                                        "integrity_status", "unknown"
+                                    ).replace("_", " ").title(),
                                     color=colors["MUTED"],
                                     size=11,
                                 ),

@@ -113,3 +113,24 @@ def test_auditor_rejects_invalid_limit(audit_test_users):
             audit_test_users["auditor_id"],
             limit=0,
         )
+
+def test_auditor_without_database_permission_is_denied(audit_test_users):
+    auditor_id = audit_test_users["auditor_id"]
+
+    with database.get_connection() as conn:
+        conn.execute("""
+            DELETE FROM role_permissions
+            WHERE role_id = (
+                SELECT role_id FROM roles WHERE role_name = 'auditor'
+            )
+            AND permission_id = (
+                SELECT permission_id FROM permissions
+                WHERE permission_name = 'view_audit_logs'
+            )
+        """)
+
+    with pytest.raises(PermissionError):
+        database.get_audit_records_for_auditor(auditor_id)
+
+    with pytest.raises(PermissionError):
+        database.list_users_for_auditor(auditor_id)
