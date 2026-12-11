@@ -58,7 +58,7 @@ def submit_test_venue(user_id, sport_id, **overrides):
     return database.add_venue(**data)
 
 
-def test_user_can_submit_venue_as_pending(venue_test_data):
+def test_user_can_submit_venue_as_approved(venue_test_data):
     venue_id = submit_test_venue(
         venue_test_data["user_id"],
         venue_test_data["sport_id"],
@@ -79,7 +79,7 @@ def test_user_can_submit_venue_as_pending(venue_test_data):
         ).fetchone()
 
     assert venue is not None
-    assert venue["status"] == "pending"
+    assert venue["status"] == "approved"
     assert venue["added_by"] == venue_test_data["user_id"]
     assert sport["sport_id"] == venue_test_data["sport_id"]
 
@@ -148,3 +148,4 @@ def test_invalid_venue_data_is_rejected(venue_test_data, overrides):
             venue_test_data["sport_id"],
             **overrides,
         )
+

@@ -338,6 +338,7 @@ def build():
     # =====================================
 
     marker_layer = ftm.MarkerLayer(markers=[])
+    search_marker = None
 
     sports_map = ftm.Map(
         expand=True,
@@ -470,6 +471,7 @@ def build():
     # =====================================
 
     async def find_address(e):
+        nonlocal search_marker
         address = (
             address_field.value or ""
         ).strip()
@@ -525,6 +527,28 @@ def build():
                 ),
                 zoom=14,
             )
+
+            previous_search_marker = search_marker
+
+            search_marker = ftm.Marker(
+                coordinates=ftm.MapLatitudeLongitude(
+                    latitude=latitude,
+                    longitude=longitude,
+                ),
+                width=55,
+                height=55,
+                content=ft.Icon(
+                    ft.Icons.LOCATION_ON,
+                    color=ft.Colors.BLUE,
+                    size=44,
+                ),
+            )
+
+            marker_layer.markers = [
+                marker
+                for marker in marker_layer.markers
+                if marker is not previous_search_marker
+            ] + [search_marker]
 
         except (OSError, TimeoutError, ValueError) as error:
             print(f"Geocoding error: {error}")

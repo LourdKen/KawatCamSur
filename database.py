@@ -1939,7 +1939,7 @@ def add_venue(
                 status,
                 added_by
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'approved', ?)
             """,
             (
                 name,
@@ -3368,6 +3368,7 @@ if __name__ == "__main__":
 
     print("Database ready at:", DB_PATH)
     print("Stats:", get_dashboard_stats())
+
 
 
 
