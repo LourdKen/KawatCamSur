@@ -854,9 +854,12 @@ def main(page: ft.Page):
 
         elif name == "Dashboard":
 
-            page_content = dashboard.build(
-                current_user=current_user,
-            )
+         page_content = dashboard.build(
+            current_user=current_user,
+            on_find_partners=lambda: navigate("Find Partners"),
+            on_view_venues=lambda: navigate("Sports Venues"),
+            on_recommend_venue=lambda: navigate("Recommendations"),
+        )
 
         elif name == "Profile":
 
