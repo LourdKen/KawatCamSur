@@ -185,6 +185,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
     entity_id    INTEGER,
     details      TEXT,
     created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    integrity_hash TEXT,
     FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE SET NULL
 );
 

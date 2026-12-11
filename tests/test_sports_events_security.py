@@ -212,3 +212,39 @@ def test_inactive_organizer_cannot_create_event(event_test_users):
             organizer_id,
             event_test_users["sport_id"],
         )
+
+def test_sports_event_operations_require_database_permissions(event_test_users):
+    organizer_id = event_test_users["organizer_id"]
+    sport_id = event_test_users["sport_id"]
+
+    with database.get_connection() as conn:
+        conn.execute("""
+            DELETE FROM role_permissions
+            WHERE role_id = (
+                SELECT role_id FROM roles
+                WHERE role_name = 'sports_organizer'
+            )
+            AND permission_id = (
+                SELECT permission_id FROM permissions
+                WHERE permission_name = 'create_sports_events'
+            )
+        """)
+
+    with pytest.raises(PermissionError):
+        create_test_event(organizer_id, sport_id)
+
+    with database.get_connection() as conn:
+        conn.execute("""
+            DELETE FROM role_permissions
+            WHERE role_id = (
+                SELECT role_id FROM roles
+                WHERE role_name = 'sports_organizer'
+            )
+            AND permission_id = (
+                SELECT permission_id FROM permissions
+                WHERE permission_name = 'manage_own_sports_events'
+            )
+        """)
+
+    with pytest.raises(PermissionError):
+        database.list_own_sports_events(organizer_id)

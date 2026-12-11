@@ -1145,6 +1145,14 @@ def main(page: ft.Page):
             )
 
         except PermissionError:
+            session_data = page.data
+
+            if (
+                not isinstance(session_data, dict)
+                or not session_data.get("session_token")
+            ):
+                show_login()
+
             return
 
         current_page = name

@@ -1,4 +1,4 @@
-﻿
+
 """
 KawatCamSur - database helper module (SQLite).
 
@@ -8,15 +8,18 @@ Usage:
 """
 
 import hashlib
+import json
+import os
 import bcrypt
 import hmac
-import os
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
 APP_DATA_DIR = Path(
     os.getenv("FLET_APP_STORAGE_DATA") or Path.cwd()
@@ -39,6 +42,119 @@ PBKDF2_ITERATIONS = 200_000
 INACTIVE_DAYS = 60
 MAX_FAILED_LOGIN_ATTEMPTS = 3
 LOGIN_LOCKOUT_SECONDS = 300
+
+
+def _get_audit_hmac_key():
+    """Load and validate the dedicated audit integrity key."""
+
+    value = os.getenv("AUDIT_HMAC_KEY")
+
+    if not value:
+        raise RuntimeError("AUDIT_HMAC_KEY is not configured.")
+
+    try:
+        key = bytes.fromhex(value)
+    except ValueError as exc:
+        raise RuntimeError(
+            "AUDIT_HMAC_KEY must be a 64-character hexadecimal value."
+        ) from exc
+
+    if len(key) != 32:
+        raise RuntimeError(
+            "AUDIT_HMAC_KEY must contain exactly 32 bytes."
+        )
+
+    return key
+
+
+def _audit_event_signature(event):
+    """Create an HMAC-SHA256 signature for an audit event."""
+
+    payload = json.dumps(
+        [
+            event["event_id"],
+            event["user_id"],
+            event["action"],
+            event["entity_type"],
+            event["entity_id"],
+            event["details"],
+            event["created_at"],
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+    return hmac.new(
+        _get_audit_hmac_key(),
+        payload,
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _insert_audit_event(
+    conn,
+    user_id,
+    action,
+    entity_type=None,
+    entity_id=None,
+    details=None,
+):
+    """Insert and sign an audit event using the caller's transaction."""
+
+    cursor = conn.execute(
+        """
+        INSERT INTO audit_events (
+            user_id, action, entity_type, entity_id, details
+        )
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (user_id, action, entity_type, entity_id, details),
+    )
+
+    event = conn.execute(
+        """
+        SELECT event_id, user_id, action, entity_type,
+               entity_id, details, created_at
+        FROM audit_events
+        WHERE event_id = ?
+        """,
+        (cursor.lastrowid,),
+    ).fetchone()
+
+    signature = _audit_event_signature(event)
+
+    conn.execute(
+        "UPDATE audit_events SET integrity_hash = ? WHERE event_id = ?",
+        (signature, cursor.lastrowid),
+    )
+
+    return cursor.lastrowid
+
+
+def verify_audit_event(event):
+    """Return the integrity status of one audit event."""
+
+    stored_hash = event["integrity_hash"]
+
+    if not stored_hash:
+        return "legacy_unverified"
+
+    expected_hash = _audit_event_signature(event)
+
+    return (
+        "verified"
+        if hmac.compare_digest(stored_hash, expected_hash)
+        else "tampered"
+    )
+
+
+def _add_audit_integrity_status(records):
+    """Add an integrity status to each returned audit record."""
+
+    for record in records:
+        record["integrity_status"] = verify_audit_event(record)
+
+    return records
 
 
 # =====================================================
@@ -72,6 +188,17 @@ def init_db(seed_sports=True) -> None:
         conn.executescript(
             schema_file.read_text(encoding="utf-8")
         )
+
+        # Audit integrity migration; existing records remain unsigned.
+        audit_cols = [
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(audit_events)")
+        ]
+
+        if "integrity_hash" not in audit_cols:
+            conn.execute(
+                "ALTER TABLE audit_events ADD COLUMN integrity_hash TEXT"
+            )
 
         # Venue description migration
         venue_cols = [
@@ -380,13 +507,13 @@ def log_event(
     details=None
 ):
     with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO audit_events
-            (user_id, action, entity_type, entity_id, details)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (user_id, action, entity_type, entity_id, details),
+        _insert_audit_event(
+            conn,
+            user_id,
+            action,
+            entity_type,
+            entity_id,
+            details,
         )
 
 
@@ -421,6 +548,31 @@ def require_admin_user(user_id):
     if row is None or row["role"] != "admin":
         raise PermissionError("Administrator access required.")
 
+    return True
+
+
+def require_user_permission(user_id, permission):
+    """Require an active account with a database-assigned permission."""
+
+    if (
+        isinstance(user_id, bool)
+        or not isinstance(user_id, int)
+        or user_id <= 0
+    ):
+        raise PermissionError("Authenticated user required.")
+
+    with get_connection() as conn:
+        user = conn.execute(
+            "SELECT user_id, role, is_active FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+
+    if user is None or user["is_active"] != 1:
+        raise PermissionError("Active account required.")
+
+    from app.rbac import require_permission
+
+    require_permission(dict(user), permission)
     return True
 
 
@@ -595,18 +747,21 @@ def set_user_role(user_id, new_role, admin_id):
 
 
 def get_login_records(acting_user_id, limit=50):
-
     require_admin_user(acting_user_id)
 
     with get_connection() as conn:
-        return [
+        records = [
             dict(r)
             for r in conn.execute("""
                 SELECT
                     e.event_id,
+                    e.user_id,
                     e.action,
+                    e.entity_type,
+                    e.entity_id,
                     e.created_at,
                     e.details,
+                    e.integrity_hash,
                     u.username,
                     u.email
                 FROM audit_events e
@@ -621,9 +776,9 @@ def get_login_records(acting_user_id, limit=50):
             """, (limit,))
         ]
 
+    return _add_audit_integrity_status(records)
 
 def get_audit_records(acting_user_id, limit=100, account_id=None):
-
     require_admin_user(acting_user_id)
 
     if account_id is not None:
@@ -651,6 +806,7 @@ def get_audit_records(acting_user_id, limit=100, account_id=None):
             e.entity_id,
             e.details,
             e.created_at,
+            e.integrity_hash,
             actor.username AS actor_username,
             actor.email AS actor_email,
             target.username AS target_username,
@@ -679,12 +835,12 @@ def get_audit_records(acting_user_id, limit=100, account_id=None):
         params.append(limit)
 
     with get_connection() as conn:
-        return [
+        records = [
             dict(r)
             for r in conn.execute(query, params)
         ]
 
-
+    return _add_audit_integrity_status(records)
 
 def list_users_for_auditor(acting_user_id):
     """Return account details for an authorized, read-only auditor."""
@@ -695,6 +851,8 @@ def list_users_for_auditor(acting_user_id):
         or acting_user_id <= 0
     ):
         raise PermissionError("Auditor access required.")
+
+    require_user_permission(acting_user_id, "view_audit_logs")
 
     with get_connection() as conn:
         auditor = conn.execute(
@@ -736,6 +894,8 @@ def get_audit_records_for_auditor(acting_user_id, limit=100):
     ):
         raise PermissionError("Auditor access required.")
 
+    require_user_permission(acting_user_id, "view_audit_logs")
+
     with get_connection() as conn:
         user = conn.execute(
             "SELECT role, is_active FROM users WHERE user_id = ?",
@@ -768,6 +928,7 @@ def get_audit_records_for_auditor(acting_user_id, limit=100):
                 e.entity_id,
                 e.details,
                 e.created_at,
+                e.integrity_hash,
                 actor.username AS actor_username,
                 actor.email AS actor_email,
                 target.username AS target_username,
@@ -787,11 +948,12 @@ def get_audit_records_for_auditor(acting_user_id, limit=100):
             query += " LIMIT ?"
             params.append(limit)
 
-        return [
+        records = [
             dict(record)
             for record in conn.execute(query, params)
         ]
 
+    return _add_audit_integrity_status(records)
 
 # =====================================================
 # USERS AND LOGIN
@@ -1079,6 +1241,15 @@ def create_user_session(user_id, expires_in_days=7):
 
     require_existing_user(user_id)
 
+    with get_connection() as conn:
+        active_user = conn.execute(
+            "SELECT is_active FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+
+    if active_user is None or active_user["is_active"] != 1:
+        raise PermissionError("Active account required to create a session.")
+
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -1303,19 +1474,15 @@ def get_user_sports(user_id):
 # =====================================================
 
 def _require_sports_event_manager(user_id):
-    if isinstance(user_id, bool) or not isinstance(user_id, int):
-        raise PermissionError("Authenticated user required.")
+    require_user_permission(user_id, "manage_own_sports_events")
 
     with get_connection() as conn:
         user = conn.execute(
-            "SELECT role, is_active FROM users WHERE user_id = ?",
+            "SELECT role FROM users WHERE user_id = ?",
             (user_id,),
         ).fetchone()
 
-    if user is None or user["is_active"] != 1:
-        raise PermissionError("Active account required.")
-
-    if user["role"] not in ("sports_organizer", "admin"):
+    if user is None or user["role"] not in ("sports_organizer", "admin"):
         raise PermissionError("Sports Organizer or Admin access required.")
 
     return user["role"]
@@ -1369,6 +1536,7 @@ def create_sports_event(
     end_time=None,
 ):
     _require_sports_event_manager(acting_user_id)
+    require_user_permission(acting_user_id, "create_sports_events")
 
     values = _validate_sports_event(
         title, sport_id, event_type, location,
@@ -1759,22 +1927,14 @@ def delete_venue(venue_id, admin_id):
         venue_name = venue["name"]
 
         # Preserve the deletion event in the audit history.
-        conn.execute("""
-            INSERT INTO audit_events (
-                user_id,
-                action,
-                entity_type,
-                entity_id,
-                details
-            )
-            VALUES (?, ?, ?, ?, ?)
-        """, (
+        _insert_audit_event(
+            conn,
             admin_id,
             "venue_deleted",
             "venue",
             venue_id,
             f"Permanently deleted venue: {venue_name}",
-        ))
+        )
 
         # Delete the venue.
         # Related records follow the schema's foreign-key rules.
@@ -2751,23 +2911,14 @@ def complete_password_reset(token, new_password):
             WHERE reset_id = ?
         """, (request["reset_id"],))
 
-        conn.execute("""
-            INSERT INTO audit_events
-            (
-                user_id,
-                action,
-                entity_type,
-                entity_id,
-                details
-            )
-            VALUES (?, ?, ?, ?, ?)
-        """, (
+        _insert_audit_event(
+            conn,
             request["user_id"],
             "password_reset_completed",
             "user",
             request["user_id"],
             "Password successfully reset using an approved recovery code.",
-        ))
+        )
 
     return True
 
