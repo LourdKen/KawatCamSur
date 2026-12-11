@@ -1,10 +1,101 @@
 
+import asyncio
+import json
+import threading
+import time
+import urllib.parse
+import urllib.request
+
 import flet as ft
 import flet_map as ftm
 
 from app import theme
 from database import list_venues
 
+
+# =====================================
+# NOMINATIM GEOCODING CACHE AND LIMITER
+# =====================================
+
+_nominatim_lock = threading.Lock()
+_nominatim_cache = {}
+_nominatim_last_request = 0.0
+
+
+def _geocode_address_sync(address):
+    global _nominatim_last_request
+
+    normalized_address = address.strip().lower()
+
+    # Check cached results first.
+    with _nominatim_lock:
+        if normalized_address in _nominatim_cache:
+            return _nominatim_cache[normalized_address]
+
+        # Respect the public Nominatim request limit.
+        elapsed = time.monotonic() - _nominatim_last_request
+
+        if elapsed < 1:
+            time.sleep(1 - elapsed)
+
+        _nominatim_last_request = time.monotonic()
+
+    params = urllib.parse.urlencode({
+        "q": f"{address}, Camarines Sur, Philippines",
+        "format": "jsonv2",
+        "limit": 1,
+        "countrycodes": "ph",
+    })
+
+    url = (
+        "https://nominatim.openstreetmap.org/search?"
+        + params
+    )
+
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "KawatCamSur/1.0",
+            "Accept": "application/json",
+        },
+    )
+
+    with urllib.request.urlopen(request, timeout=15) as response:
+        results = json.loads(
+            response.read().decode("utf-8")
+        )
+
+    if not results:
+        return None
+
+    result = {
+        "latitude": float(results[0]["lat"]),
+        "longitude": float(results[0]["lon"]),
+        "display_name": results[0]["display_name"],
+    }
+
+    # Cache successful results.
+    with _nominatim_lock:
+        _nominatim_cache[normalized_address] = result
+
+    return result
+
+
+async def geocode_address(address):
+    address = (address or "").strip()
+
+    if not address:
+        return None
+
+    return await asyncio.to_thread(
+        _geocode_address_sync,
+        address,
+    )
+
+
+# =====================================
+# BUILD SPORTS VENUES PAGE
+# =====================================
 
 def build():
     colors = theme.get_colors()
@@ -24,14 +115,21 @@ def build():
                 "Volleyball",
                 "Tennis",
             ],
-            "description": "Multi-purpose sports facility with athletic and recreational facilities.",
+            "description": (
+                "Multi-purpose sports facility with "
+                "athletic and recreational facilities."
+            ),
             "latitude": 13.646685,
             "longitude": 123.236047,
         },
         {
             "name": "Freedom Sports Complex",
             "location": "Pili, Camarines Sur",
-            "sports": ["Basketball", "Volleyball", "Football"],
+            "sports": [
+                "Basketball",
+                "Volleyball",
+                "Football",
+            ],
             "description": "Sports and recreation facility in Pili.",
             "latitude": 13.587,
             "longitude": 123.265,
@@ -39,7 +137,10 @@ def build():
         {
             "name": "Pili Sports Arena",
             "location": "Pili, Camarines Sur",
-            "sports": ["Basketball", "Volleyball"],
+            "sports": [
+                "Basketball",
+                "Volleyball",
+            ],
             "description": "Local sports arena in Pili.",
             "latitude": 13.543,
             "longitude": 123.283,
@@ -47,8 +148,15 @@ def build():
         {
             "name": "Iriga City Sports Complex",
             "location": "Iriga City, Camarines Sur",
-            "sports": ["Track and Field", "Football", "Basketball"],
-            "description": "Local sports facility serving the Iriga City area.",
+            "sports": [
+                "Track and Field",
+                "Football",
+                "Basketball",
+            ],
+            "description": (
+                "Local sports facility serving the "
+                "Iriga City area."
+            ),
             "latitude": 13.427,
             "longitude": 123.414,
         },
@@ -71,7 +179,10 @@ def build():
                 lat, lon = DEFAULT_CENTER
 
             parts = [
-                p for p in (row["address"], row["municipality"]) if p
+                p for p in (
+                    row["address"],
+                    row["municipality"],
+                ) if p
             ]
 
             saved.append({
@@ -83,7 +194,8 @@ def build():
                     if s.strip()
                 ],
                 "description": (
-                    row["description"] or "No description provided."
+                    row["description"]
+                    or "No description provided."
                 ),
                 "latitude": lat,
                 "longitude": lon,
@@ -108,11 +220,18 @@ def build():
     ]
 
     extra_categories = sorted(
-        {s for v in venues for s in v["sports"]}
-        - set(base_categories)
+        {
+            sport
+            for venue in venues
+            for sport in venue["sports"]
+        } - set(base_categories)
     )
 
-    categories = ["All Sports"] + base_categories + extra_categories
+    categories = (
+        ["All Sports"]
+        + base_categories
+        + extra_categories
+    )
 
     selected_venue = None
 
@@ -192,6 +311,62 @@ def build():
     )
 
     # =====================================
+    # ADDRESS GEOCODING SEARCH
+    # =====================================
+
+    address_field = ft.TextField(
+        hint_text="Enter an address in Camarines Sur...",
+        prefix_icon=ft.Icons.SEARCH,
+        bgcolor=colors["CARD"],
+        color=colors["WHITE"],
+        border_color=colors["BORDER"],
+        focused_border_color=colors["GREEN"],
+        border_radius=10,
+        text_size=14,
+        expand=True,
+    )
+
+    geocode_status = ft.Text(
+        "Search for an address to locate it on the map.",
+        size=12,
+        color=colors["MUTED"],
+    )
+
+    geocode_coordinates = ft.Text(
+        "",
+        size=12,
+        color=colors["GREEN"],
+    )
+
+    geocode_button = ft.Button(
+        "Find Coordinates",
+        icon=ft.Icons.MY_LOCATION,
+    )
+
+    geocode_container = ft.Container(
+        width=float("inf"),
+        padding=15,
+        bgcolor=colors["CARD"],
+        border=ft.Border.all(1, colors["BORDER"]),
+        border_radius=12,
+        content=ft.Column(
+            controls=[
+                ft.Text(
+                    "Find a Location",
+                    size=17,
+                    weight=ft.FontWeight.BOLD,
+                    color=colors["WHITE"],
+                ),
+                address_field,
+                geocode_button,
+                geocode_status,
+                geocode_coordinates,
+            ],
+            spacing=10,
+        ),
+    )
+
+    # =====================================
     # MAP
     # =====================================
 
@@ -248,15 +423,22 @@ def build():
     # =====================================
 
     def get_filtered_venues():
-        query = (search_field.value or "").strip().lower()
-        selected_sport = sport_dropdown.value or "All Sports"
+        query = (
+            search_field.value or ""
+        ).strip().lower()
+
+        selected_sport = (
+            sport_dropdown.value or "All Sports"
+        )
 
         results = []
 
         for venue in venues:
             searchable_text = (
-                venue["name"] + " "
-                + venue["location"] + " "
+                venue["name"]
+                + " "
+                + venue["location"]
+                + " "
                 + " ".join(venue["sports"])
             ).lower()
 
@@ -290,7 +472,6 @@ def build():
 
         selected_description.value = venue["description"]
 
-        # Set the Google Maps destination for this venue.
         directions_button.url = (
             "https://www.google.com/maps/dir/?api=1"
             f"&destination={venue['latitude']},{venue['longitude']}"
@@ -316,6 +497,83 @@ def build():
         )
 
         e.page.update()
+
+    # =====================================
+    # GEOCODING SEARCH HANDLER
+    # =====================================
+
+    async def find_address(e):
+        address = (
+            address_field.value or ""
+        ).strip()
+
+        if not address:
+            geocode_status.value = (
+                "Please enter an address first."
+            )
+            geocode_status.color = ft.Colors.RED
+            e.page.update()
+            return
+
+        geocode_button.disabled = True
+
+        geocode_status.value = (
+            "Searching OpenStreetMap..."
+        )
+        geocode_status.color = colors["MUTED"]
+
+        geocode_coordinates.value = ""
+
+        e.page.update()
+
+        try:
+            result = await geocode_address(address)
+
+            if result is None:
+                geocode_status.value = (
+                    "No matching location found. "
+                    "Try a more complete address."
+                )
+                geocode_status.color = ft.Colors.RED
+                return
+
+            latitude = result["latitude"]
+            longitude = result["longitude"]
+
+            geocode_coordinates.value = (
+                f"Latitude: {latitude:.6f} | "
+                f"Longitude: {longitude:.6f}"
+            )
+
+            geocode_status.value = (
+                f"Location found: {result['display_name']}"
+            )
+
+            geocode_status.color = colors["GREEN"]
+
+            await sports_map.center_on(
+                point=ftm.MapLatitudeLongitude(
+                    latitude=latitude,
+                    longitude=longitude,
+                ),
+                zoom=14,
+            )
+
+        except Exception as error:
+            print(f"Geocoding error: {error}")
+
+            geocode_status.value = (
+                "Unable to contact OpenStreetMap. "
+                "Please try again."
+            )
+
+            geocode_status.color = ft.Colors.RED
+
+        finally:
+            geocode_button.disabled = False
+            e.page.update()
+
+    geocode_button.on_click = find_address
 
     # =====================================
     # MARKER CLICK HANDLER
@@ -383,7 +641,9 @@ def build():
             ),
             border=ft.Border.all(
                 1,
-                colors["GREEN"] if is_selected else colors["BORDER"],
+                colors["GREEN"]
+                if is_selected
+                else colors["BORDER"],
             ),
             border_radius=12,
             on_click=card_click,
@@ -463,7 +723,9 @@ def build():
             directions_button.disabled = True
             directions_button.url = None
 
-        marker_layer.markers = create_markers(filtered_venues)
+        marker_layer.markers = create_markers(
+            filtered_venues
+        )
 
         venue_list.controls = [
             create_venue_card(venue)
@@ -478,7 +740,8 @@ def build():
                     bgcolor=colors["CARD"],
                     border_radius=12,
                     content=ft.Text(
-                        "No venues found. Try another search or filter.",
+                        "No venues found. "
+                        "Try another search or filter.",
                         color=colors["MUTED"],
                         text_align=ft.TextAlign.CENTER,
                     ),
@@ -597,6 +860,10 @@ def build():
                     color=colors["MUTED"],
                 ),
                 filters_container,
+
+                # NEW GEOCODING SEARCH
+                geocode_container,
+
                 result_count,
                 ft.Text(
                     "Explore on Map",
@@ -627,7 +894,10 @@ def build():
         ),
     )
 
-    # Initial results
+    # =====================================
+    # INITIAL RESULTS
+    # =====================================
+
     update_results()
 
     return page_container

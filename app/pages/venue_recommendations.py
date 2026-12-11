@@ -1,4 +1,11 @@
 
+import asyncio
+import json
+import threading
+import time
+import urllib.parse
+import urllib.request
+
 import flet as ft
 import flet_map as ftm
 
@@ -6,7 +13,100 @@ from app import theme
 from database import add_venue, get_or_create_sport
 
 
+# =====================================
+# NOMINATIM GEOCODING
+# =====================================
+
+_nominatim_lock = threading.Lock()
+_nominatim_cache = {}
+_nominatim_last_request = 0
+
+
+def _geocode_address_sync(query):
+    """
+    Search for an address using the OpenStreetMap Nominatim API.
+    Requests are cached and limited to one per second.
+    """
+
+    global _nominatim_last_request
+
+    cache_key = query.strip().lower()
+
+    if cache_key in _nominatim_cache:
+        return _nominatim_cache[cache_key]
+
+    with _nominatim_lock:
+
+        # Check cache again after acquiring the lock.
+        if cache_key in _nominatim_cache:
+            return _nominatim_cache[cache_key]
+
+        # Respect Nominatim's public API usage policy.
+        elapsed = time.monotonic() - _nominatim_last_request
+
+        if elapsed < 1:
+            time.sleep(1 - elapsed)
+
+        params = urllib.parse.urlencode({
+            "q": query,
+            "format": "jsonv2",
+            "limit": 1,
+            "countrycodes": "ph",
+        })
+
+        url = (
+            "https://nominatim.openstreetmap.org/search?"
+            f"{params}"
+        )
+
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "KawatCamSur/1.0"
+            },
+        )
+
+        _nominatim_last_request = time.monotonic()
+
+        with urllib.request.urlopen(
+            request,
+            timeout=15,
+        ) as response:
+
+            results = json.loads(
+                response.read().decode("utf-8")
+            )
+
+        if not results:
+            return None
+
+        result = {
+            "latitude": float(results[0]["lat"]),
+            "longitude": float(results[0]["lon"]),
+            "display_name": results[0].get(
+                "display_name",
+                query,
+            ),
+        }
+
+        _nominatim_cache[cache_key] = result
+
+        return result
+
+
+async def geocode_address(query):
+    return await asyncio.to_thread(
+        _geocode_address_sync,
+        query,
+    )
+
+
+# =====================================
+# PAGE
+# =====================================
+
 def build():
+
     colors = theme.get_colors()
 
     # =====================================
@@ -179,7 +279,7 @@ def build():
     # =====================================
 
     location_status = ft.Text(
-        "No location selected. Click the map to place a pin.",
+        "No location selected. Search an address or click the map.",
         size=13,
         color=colors["MUTED"],
     )
@@ -199,18 +299,13 @@ def build():
     )
 
     # =====================================
-    # MAP TAP HANDLER
+    # UPDATE MAP PIN
     # =====================================
 
-    def select_map_location(e: ftm.MapTapEvent):
-
-        latitude = e.coordinates.latitude
-        longitude = e.coordinates.longitude
+    def update_map_pin(latitude, longitude):
 
         selected_location["latitude"] = latitude
         selected_location["longitude"] = longitude
-
-        # Remove previous pin and place the new one.
 
         marker_layer.markers.clear()
 
@@ -230,9 +325,6 @@ def build():
             )
         )
 
-        location_status.value = "Venue location selected!"
-        location_status.color = colors["GREEN"]
-
         coordinates_text.value = (
             f"Latitude: {latitude:.6f} | "
             f"Longitude: {longitude:.6f}"
@@ -240,13 +332,56 @@ def build():
 
         coordinates_text.color = colors["WHITE"]
 
+    # =====================================
+    # MAP TAP HANDLER
+    # =====================================
+
+    def select_map_location(e: ftm.MapTapEvent):
+
+        latitude = e.coordinates.latitude
+        longitude = e.coordinates.longitude
+
+        update_map_pin(latitude, longitude)
+
+        location_status.value = "Venue location selected!"
+        location_status.color = colors["GREEN"]
+
         e.page.update()
 
     # =====================================
     # INTERACTIVE OPENSTREETMAP
     # =====================================
 
-    venue_map = ft.Container(
+    venue_map = ftm.Map(
+        expand=True,
+
+        initial_center=ftm.MapLatitudeLongitude(
+            latitude=13.58,
+            longitude=123.28,
+        ),
+
+        initial_zoom=9,
+
+        on_tap=select_map_location,
+
+        layers=[
+            ftm.TileLayer(
+                url_template=(
+                    "https://tile.openstreetmap.org/"
+                    "{z}/{x}/{y}.png"
+                ),
+                user_agent_package_name="kawatcamsur/1.0",
+            ),
+
+            marker_layer,
+
+            ftm.SimpleAttribution(
+                text="© OpenStreetMap contributors"
+            ),
+        ],
+    )
+
+    venue_map_container = ft.Container(
         height=380,
         width=float("inf"),
         border=ft.Border.all(
@@ -255,35 +390,129 @@ def build():
         ),
         border_radius=12,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        content=ftm.Map(
-            expand=True,
-
-            initial_center=ftm.MapLatitudeLongitude(
-                latitude=13.58,
-                longitude=123.28,
-            ),
-
-            initial_zoom=9,
-
-            on_tap=select_map_location,
-
-            layers=[
-                ftm.TileLayer(
-                    url_template=(
-                        "https://tile.openstreetmap.org/"
-                        "{z}/{x}/{y}.png"
-                    ),
-                    user_agent_package_name="kawatcamsur/1.0",
-                ),
-
-                marker_layer,
-
-                ftm.SimpleAttribution(
-                    text="© OpenStreetMap contributors"
-                ),
-            ],
-        ),
+        content=venue_map,
     )
+
+    # =====================================
+    # ADDRESS SEARCH STATUS
+    # =====================================
+
+    geocode_status = ft.Text(
+        "Enter the address and municipality to find its coordinates.",
+        size=12,
+        color=colors["MUTED"],
+    )
+
+    # =====================================
+    # FIND COORDINATES BUTTON
+    # =====================================
+
+    find_coordinates_button = ft.Button(
+        "Find Coordinates",
+        icon=ft.Icons.SEARCH,
+        bgcolor=colors["GREEN"],
+        color="#0B1120",
+        height=44,
+    )
+
+    # =====================================
+    # FIND ADDRESS COORDINATES
+    # =====================================
+
+    async def find_coordinates(e):
+
+        address_value = (address.value or "").strip()
+        municipality_value = municipality.value
+
+        if not address_value:
+
+            geocode_status.value = "Please enter the complete address."
+            geocode_status.color = ft.Colors.RED
+            e.page.update()
+            return
+
+        if not municipality_value:
+
+            geocode_status.value = (
+                "Please select the municipality or city first."
+            )
+
+            geocode_status.color = ft.Colors.RED
+            e.page.update()
+            return
+
+        search_query = (
+            f"{address_value}, {municipality_value}, "
+            "Camarines Sur, Philippines"
+        )
+
+        find_coordinates_button.disabled = True
+
+        geocode_status.value = "Searching for the address..."
+        geocode_status.color = colors["MUTED"]
+
+        e.page.update()
+
+        try:
+
+            result = await geocode_address(search_query)
+
+            if result is None:
+
+                geocode_status.value = (
+                    "Address not found. Try adding a barangay "
+                    "or a nearby landmark."
+                )
+
+                geocode_status.color = ft.Colors.RED
+
+                e.page.update()
+                return
+
+            latitude = result["latitude"]
+            longitude = result["longitude"]
+
+            update_map_pin(latitude, longitude)
+
+            # Move the map to the geocoded location.
+            await venue_map.center_on(
+                ftm.MapLatitudeLongitude(
+                    latitude=latitude,
+                    longitude=longitude,
+                ),
+                zoom=17,
+            )
+
+            location_status.value = (
+                "Location found! Review the pin on the map."
+            )
+
+            location_status.color = colors["GREEN"]
+
+            geocode_status.value = (
+                "Coordinates found successfully. "
+                "You can adjust the pin by clicking the map."
+            )
+
+            geocode_status.color = colors["GREEN"]
+
+        except Exception as err:
+
+            print(f"Address geocoding error: {err}")
+
+            geocode_status.value = (
+                "Unable to search for the address. "
+                "Please check your internet connection and try again."
+            )
+
+            geocode_status.color = ft.Colors.RED
+
+        finally:
+
+            find_coordinates_button.disabled = False
+            e.page.update()
+
+    find_coordinates_button.on_click = find_coordinates
 
     # =====================================
     # STATUS MESSAGE
@@ -352,7 +581,8 @@ def build():
         ):
 
             status_message.value = (
-                "Please select the exact venue location on the map."
+                "Please find the address coordinates "
+                "or select the exact venue location on the map."
             )
 
             status_message.color = ft.Colors.RED
@@ -447,7 +677,7 @@ def build():
                 description=description.value.strip(),
                 latitude=selected_location["latitude"],
                 longitude=selected_location["longitude"],
-        )
+            )
 
         except (ValueError, PermissionError) as err:
 
@@ -500,7 +730,7 @@ def build():
         for checkbox in sport_checkboxes:
             checkbox.value = False
 
-        # RESET SELECTED MAP LOCATION
+        # RESET MAP LOCATION
 
         selected_location["latitude"] = None
         selected_location["longitude"] = None
@@ -508,7 +738,7 @@ def build():
         marker_layer.markers.clear()
 
         location_status.value = (
-            "No location selected. Click the map to place a pin."
+            "No location selected. Search an address or click the map."
         )
 
         location_status.color = colors["MUTED"]
@@ -518,6 +748,12 @@ def build():
         )
 
         coordinates_text.color = colors["MUTED"]
+
+        geocode_status.value = (
+            "Enter the address and municipality to find its coordinates."
+        )
+
+        geocode_status.color = colors["MUTED"]
 
         submit_button.disabled = False
 
@@ -598,6 +834,15 @@ def build():
                 municipality,
                 address,
 
+                ft.Text(
+                    "Find the location using the address you entered.",
+                    size=12,
+                    color=colors["MUTED"],
+                ),
+
+                find_coordinates_button,
+                geocode_status,
+
                 ft.Divider(
                     color=colors["BORDER"],
                 ),
@@ -607,19 +852,19 @@ def build():
                 section_header(
                     ft.Icons.MAP,
                     "Pin Venue Location",
-                    "Navigate the map and click the exact location "
-                    "of your sports venue.",
+                    "Find the address automatically or click the "
+                    "map to select the exact location.",
                 ),
 
                 ft.Text(
                     "Instructions: You can zoom in, zoom out, "
-                    "and drag the map. Click the exact venue location "
-                    "to place your pin.",
+                    "and drag the map. You can also click the map "
+                    "to adjust the automatically selected pin.",
                     size=12,
                     color=colors["MUTED"],
                 ),
 
-                venue_map,
+                venue_map_container,
 
                 location_status,
                 coordinates_text,
