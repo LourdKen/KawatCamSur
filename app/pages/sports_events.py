@@ -1,4 +1,4 @@
-﻿import flet as ft
+import flet as ft
 
 from app import theme
 from app.auth import require_current_permission
@@ -177,8 +177,7 @@ def build(page):
                     )
 
             status_text.value = ""
-        except Exception as error:
-            print("Unable to load sports events:", error)
+        except Exception:
             status_text.value = "Unable to load sports events. Please try again."
 
         page.update()
@@ -294,8 +293,7 @@ def build(page):
 
             except (ValueError, PermissionError) as error:
                 show_message(str(error), "Unable to Save Event")
-            except Exception as error:
-                print("Sports event save failed:", error)
+            except Exception:
                 show_message(
                     "The event could not be saved. Please check the details.",
                     "Unable to Save Event",
@@ -354,10 +352,12 @@ def build(page):
                 page.pop_dialog()
                 refresh()
                 show_message("Sports event deleted successfully.")
-            except Exception as error:
-                print("Sports event deletion failed:", error)
+            except PermissionError as error:
                 page.pop_dialog()
                 show_message(str(error), "Unable to Delete Event")
+            except Exception:
+                page.pop_dialog()
+                show_message("The event could not be deleted. Please try again.", "Unable to Delete Event")
 
         page.show_dialog(
             ft.AlertDialog(

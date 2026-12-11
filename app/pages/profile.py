@@ -50,8 +50,8 @@ def build(
                     saved_sports[0]["skill_level"].capitalize()
                 )
 
-        except Exception as error:
-            load_error = str(error)
+        except Exception:
+            load_error = True
 
     selected_sports = profile_data["sports"].copy()
 
@@ -352,8 +352,7 @@ def build(
             if on_profile_saved:
                 on_profile_saved()
 
-        except Exception as error:
-            print("Profile saving error:", error)
+        except Exception:
 
             status_message.value = (
                 "Unable to save profile. Please try again."

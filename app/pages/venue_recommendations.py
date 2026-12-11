@@ -3,7 +3,7 @@ import flet as ft
 import flet_map as ftm
 
 from app import theme
-from database import add_venue, get_or_create_sport
+from database import add_venue, get_or_create_sport, require_user_permission
 
 
 def build():
@@ -433,6 +433,8 @@ def build():
 
         try:
 
+            require_user_permission(user["user_id"], "submit_venue")
+
             sport_ids = [
                 get_or_create_sport(s)
                 for s in submitted_sports
@@ -458,9 +460,7 @@ def build():
             e.page.update()
             return
 
-        except Exception as err:
-
-            print(f"Venue submission error: {err}")
+        except Exception:
 
             status_message.value = (
                 "Something went wrong while saving the venue."

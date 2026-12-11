@@ -10,6 +10,7 @@ Usage:
 import hashlib
 import json
 import os
+import re
 import bcrypt
 import hmac
 import secrets
@@ -966,23 +967,34 @@ def register_user(
     full_name,
     municipality=None
 ) -> int:
+    if not isinstance(username, str) or not username.strip():
+        raise ValueError("Username is required.")
+
+    if not isinstance(email, str) or not email.strip():
+        raise ValueError("A valid email address is required.")
+
+    if not re.fullmatch(
+        r"[^@\s]+@[^@\s]+\.[^@\s]+",
+        email.strip(),
+    ):
+        raise ValueError("A valid email address is required.")
+
+    if not isinstance(full_name, str) or not full_name.strip():
+        raise ValueError("Full name is required.")
+
+    if not isinstance(password, str) or len(password) < 8:
+        raise ValueError("Password must be at least 8 characters.")
+
+    if municipality is not None and not isinstance(municipality, str):
+        raise ValueError("Invalid municipality.")
 
     username = username.strip()
     email = email.strip().lower()
-
-    if not username or not email or not full_name.strip():
-        raise ValueError(
-            "Username, email and full name are required."
-        )
-
-    if len(password) < 8:
-        raise ValueError(
-            "Password must be at least 8 characters."
-        )
+    full_name = full_name.strip()
+    municipality = municipality.strip() if municipality else None
 
     try:
         with get_connection() as conn:
-
             cur = conn.execute(
                 """
                 INSERT INTO users
@@ -993,7 +1005,7 @@ def register_user(
                     username,
                     email,
                     _hash_password(password),
-                    full_name.strip(),
+                    full_name,
                     municipality,
                 ),
             )
@@ -1001,9 +1013,7 @@ def register_user(
             user_id = cur.lastrowid
 
     except sqlite3.IntegrityError:
-        raise ValueError(
-            "Username or email is already taken."
-        )
+        raise ValueError("Username or email is already taken.")
 
     log_event("register", user_id, "user", user_id)
 
@@ -1495,32 +1505,66 @@ def _validate_sports_event(
     if not isinstance(title, str) or not title.strip():
         raise ValueError("Event title is required.")
 
-    if isinstance(sport_id, bool) or not isinstance(sport_id, int) or sport_id < 1:
+    if (
+        isinstance(sport_id, bool)
+        or not isinstance(sport_id, int)
+        or sport_id < 1
+    ):
         raise ValueError("Select a valid sport.")
 
-    if event_type not in ("tournament", "match"):
+    if not isinstance(event_type, str) or event_type not in ("tournament", "match"):
         raise ValueError("Event type must be tournament or match.")
 
     if not isinstance(location, str) or not location.strip():
         raise ValueError("Event location is required.")
 
-    if not isinstance(event_date, str) or not event_date.strip():
-        raise ValueError("Event date is required.")
+    if not isinstance(event_date, str):
+        raise ValueError("Event date must use YYYY-MM-DD format.")
 
-    if not isinstance(start_time, str) or not start_time.strip():
-        raise ValueError("Event start time is required.")
+    event_date = event_date.strip()
+    try:
+        parsed_date = datetime.strptime(event_date, "%Y-%m-%d")
+        if parsed_date.strftime("%Y-%m-%d") != event_date:
+            raise ValueError
+    except ValueError:
+        raise ValueError("Event date must be a valid YYYY-MM-DD date.")
 
-    if end_time is not None and not isinstance(end_time, str):
-        raise ValueError("Invalid event end time.")
+    if not isinstance(start_time, str):
+        raise ValueError("Start time must use HH:MM format.")
+
+    start_time = start_time.strip()
+    try:
+        parsed_start = datetime.strptime(start_time, "%H:%M")
+        if parsed_start.strftime("%H:%M") != start_time:
+            raise ValueError
+    except ValueError:
+        raise ValueError("Start time must be a valid HH:MM time.")
+
+    if end_time is not None:
+        if not isinstance(end_time, str):
+            raise ValueError("End time must use HH:MM format.")
+
+        end_time = end_time.strip() or None
+
+        if end_time is not None:
+            try:
+                parsed_end = datetime.strptime(end_time, "%H:%M")
+                if parsed_end.strftime("%H:%M") != end_time:
+                    raise ValueError
+            except ValueError:
+                raise ValueError("End time must be a valid HH:MM time.")
+
+            if parsed_end <= parsed_start:
+                raise ValueError("End time must be later than start time.")
 
     return (
         title.strip(),
         sport_id,
         event_type,
         location.strip(),
-        event_date.strip(),
-        start_time.strip(),
-        end_time.strip() if end_time else None,
+        event_date,
+        start_time,
+        end_time,
     )
 
 
@@ -1815,19 +1859,76 @@ def add_venue(
     venue_type=None,
     description=None
 ) -> int:
+    """Submit a venue for administrator approval."""
 
-    if not added_by:
-        raise PermissionError("Authenticated user required.")
+    import math
+
+    require_user_permission(added_by, "submit_venue")
+
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Venue name is required.")
+
+    name = name.strip()
+
+    text_fields = {
+        "address": address,
+        "municipality": municipality,
+        "venue_type": venue_type,
+        "description": description,
+    }
+
+    for field_name, value in text_fields.items():
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"Invalid {field_name}.")
+
+    address = address.strip() if address is not None else None
+    municipality = municipality.strip() if municipality is not None else None
+    venue_type = venue_type.strip() if venue_type is not None else None
+    description = description.strip() if description is not None else None
+
+    if not isinstance(sport_ids, (list, tuple, set)) or not sport_ids:
+        raise ValueError("At least one valid sport is required.")
+
+    if any(
+        isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0
+        for sid in sport_ids
+    ):
+        raise ValueError("Invalid sport selection.")
+
+    sport_ids = list(dict.fromkeys(sport_ids))
+
+    if (latitude is None) != (longitude is None):
+        raise ValueError("Both latitude and longitude are required.")
+
+    if latitude is not None:
+        if (
+            isinstance(latitude, bool)
+            or not isinstance(latitude, (int, float))
+            or not math.isfinite(latitude)
+            or not -90 <= latitude <= 90
+        ):
+            raise ValueError("Invalid latitude.")
+
+        if (
+            isinstance(longitude, bool)
+            or not isinstance(longitude, (int, float))
+            or not math.isfinite(longitude)
+            or not -180 <= longitude <= 180
+        ):
+            raise ValueError("Invalid longitude.")
 
     with get_connection() as conn:
+        placeholders = ",".join("?" for _ in sport_ids)
+        existing_sports = {
+            row["sport_id"]
+            for row in conn.execute(
+                f"SELECT sport_id FROM sports WHERE sport_id IN ({placeholders})",
+                sport_ids,
+            ).fetchall()
+        }
 
-        row = conn.execute(
-            "SELECT user_id FROM users WHERE user_id = ?",
-            (added_by,),
-        ).fetchone()
-
-        if row is None:
-            raise PermissionError("User account not found.")
+        if existing_sports != set(sport_ids):
+            raise ValueError("One or more selected sports do not exist.")
 
         cur = conn.execute(
             """
@@ -1842,7 +1943,7 @@ def add_venue(
                 status,
                 added_by
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'approved', ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
             """,
             (
                 name,
@@ -1860,7 +1961,7 @@ def add_venue(
 
         conn.executemany(
             """
-            INSERT OR IGNORE INTO venue_sports
+            INSERT INTO venue_sports
             (venue_id, sport_id)
             VALUES (?, ?)
             """,
