@@ -18,7 +18,7 @@ LOCATIONS = [
     "Goa", "Iriga City", "Lagonoy", "Libmanan", "Lupi",
     "Magarao", "Milaor", "Minalabac", "Nabua", "Naga City",
     "Ocampo", "Pamplona", "Pasacao", "Pili", "Presentacion",
-    "Ragay", "SagÃ±ay", "San Fernando", "San Jose",
+    "Ragay", "Sagñay", "San Fernando", "San Jose",
     "Sipocot", "Siruma", "Tigaon", "Tinambac",
 ]
 

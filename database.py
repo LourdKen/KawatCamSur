@@ -407,7 +407,7 @@ def init_db(seed_sports=True) -> None:
                 "create_sports_events",
                 "manage_own_sports_events",
             },
-            "admin": set(permission_names),
+            "admin": set(permission_names) - {"view_audit_logs"},
         }
 
         for role_name, assigned_permissions in role_permission_map.items():
@@ -435,6 +435,20 @@ def init_db(seed_sports=True) -> None:
                     """,
                     (role_row["role_id"], permission_row["permission_id"]),
                 )
+
+        # Admin accounts must not receive audit-log access.
+        conn.execute(
+            """
+            DELETE FROM role_permissions
+            WHERE role_id = (
+                SELECT role_id FROM roles WHERE role_name = 'admin'
+            )
+            AND permission_id = (
+                SELECT permission_id FROM permissions
+                WHERE permission_name = 'view_audit_logs'
+            )
+            """
+        )
 
         # Seed sports
         if seed_sports:

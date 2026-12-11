@@ -155,7 +155,7 @@ def build():
                 "Garchitorena", "Goa", "Lagonoy", "Libmanan",
                 "Lupi", "Magarao", "Milaor", "Minalabac",
                 "Nabua", "Ocampo", "Pamplona", "Pasacao",
-                "Presentacion", "Ragay", "SagÃ±ay",
+                "Presentacion", "Ragay", "Sagñay",
                 "San Fernando", "San Jose", "Sipocot",
                 "Siruma", "Tigaon", "Tinambac",
             ]

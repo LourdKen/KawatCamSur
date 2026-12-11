@@ -50,7 +50,7 @@ def test_admin_has_admin_permissions(admin_user):
     assert is_admin(admin_user)
     assert has_permission(admin_user, "manage_users")
     assert has_permission(admin_user, "review_venues")
-    assert has_permission(admin_user, "view_audit_logs")
+    assert not has_permission(admin_user, "view_audit_logs")
 
 
 def test_user_cannot_require_admin_permission(normal_user):

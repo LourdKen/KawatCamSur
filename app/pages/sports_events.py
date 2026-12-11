@@ -58,7 +58,7 @@ def build(page):
                 color=colors["WHITE"],
             ),
             ft.Text(
-                f'{event["sport"]} â€¢ {event_type}',
+                f'{event["sport"]} \u2022 {event_type}',
                 size=13,
                 color=colors["GREEN"],
             ),

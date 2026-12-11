@@ -49,7 +49,7 @@ ROLE_PERMISSIONS = {
         "create_sports_events",
         "manage_own_sports_events",
     },
-    ROLE_ADMIN: PERMISSIONS.copy(),
+    ROLE_ADMIN: PERMISSIONS - {"view_audit_logs"},
 }
 
 def get_user_role(user):
