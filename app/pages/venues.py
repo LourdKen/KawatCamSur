@@ -1,95 +1,10 @@
 ﻿
-import asyncio
-import json
-import threading
-import time
-import urllib.parse
-import urllib.request
-
 import flet as ft
 import flet_map as ftm
 
 from app import theme
+from app.geocoding import geocode_address, GeocodingError
 from app.viewmodels.venue_viewmodel import VenueViewModel
-
-# =====================================
-# NOMINATIM GEOCODING CACHE AND LIMITER
-# =====================================
-
-_nominatim_lock = threading.Lock()
-_nominatim_cache = {}
-_nominatim_last_request = 0.0
-
-
-def _geocode_address_sync(address):
-    global _nominatim_last_request
-
-    normalized_address = address.strip().lower()
-
-    # Check cached results first.
-    with _nominatim_lock:
-        if normalized_address in _nominatim_cache:
-            return _nominatim_cache[normalized_address]
-
-        # Respect the public Nominatim request limit.
-        elapsed = time.monotonic() - _nominatim_last_request
-
-        if elapsed < 1:
-            time.sleep(1 - elapsed)
-
-        _nominatim_last_request = time.monotonic()
-
-    params = urllib.parse.urlencode({
-        "q": f"{address}, Camarines Sur, Philippines",
-        "format": "jsonv2",
-        "limit": 1,
-        "countrycodes": "ph",
-    })
-
-    url = (
-        "https://nominatim.openstreetmap.org/search?"
-        + params
-    )
-
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "KawatCamSur/1.0",
-            "Accept": "application/json",
-        },
-    )
-
-    with urllib.request.urlopen(request, timeout=15) as response:
-        results = json.loads(
-            response.read().decode("utf-8")
-        )
-
-    if not results:
-        return None
-
-    result = {
-        "latitude": float(results[0]["lat"]),
-        "longitude": float(results[0]["lon"]),
-        "display_name": results[0]["display_name"],
-    }
-
-    # Cache successful results.
-    with _nominatim_lock:
-        _nominatim_cache[normalized_address] = result
-
-    return result
-
-
-async def geocode_address(address):
-    address = (address or "").strip()
-
-    if not address:
-        return None
-
-    return await asyncio.to_thread(
-        _geocode_address_sync,
-        address,
-    )
 
 
 # =====================================
@@ -299,6 +214,13 @@ def build():
         color=colors["MUTED"],
     )
 
+    geocode_progress = ft.ProgressRing(
+        width=18,
+        height=18,
+        stroke_width=2,
+        visible=False,
+    )
+
     geocode_coordinates = ft.Text(
         "",
         size=12,
@@ -326,7 +248,14 @@ def build():
                 ),
                 address_field,
                 geocode_button,
-                geocode_status,
+                ft.Row(
+                    controls=[
+                        geocode_progress,
+                        geocode_status,
+                    ],
+                    spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
                 geocode_coordinates,
             ],
             spacing=10,
@@ -357,7 +286,7 @@ def build():
             ),
             marker_layer,
             ftm.SimpleAttribution(
-                text="Â© OpenStreetMap contributors"
+                text="© OpenStreetMap contributors"
             ),
         ],
     )
@@ -472,6 +401,7 @@ def build():
 
     async def find_address(e):
         nonlocal search_marker
+
         address = (
             address_field.value or ""
         ).strip()
@@ -485,6 +415,7 @@ def build():
             return
 
         geocode_button.disabled = True
+        geocode_progress.visible = True
 
         geocode_status.value = (
             "Searching OpenStreetMap..."
@@ -496,7 +427,9 @@ def build():
         e.page.update()
 
         try:
-            result = await geocode_address(address)
+            result = await geocode_address(
+                f"{address}, Camarines Sur, Philippines"
+            )
 
             if result is None:
                 geocode_status.value = (
@@ -550,18 +483,24 @@ def build():
                 if marker is not previous_search_marker
             ] + [search_marker]
 
-        except (OSError, TimeoutError, ValueError) as error:
+        except GeocodingError as error:
             print(f"Geocoding error: {error}")
 
+            geocode_status.value = str(error)
+            geocode_status.color = ft.Colors.RED
+
+        except Exception as error:
+            print(f"Unexpected geocoding error: {error}")
+
             geocode_status.value = (
-                "Unable to contact OpenStreetMap. "
+                "Unable to search for this location. "
                 "Please try again."
             )
-
             geocode_status.color = ft.Colors.RED
 
         finally:
             geocode_button.disabled = False
+            geocode_progress.visible = False
             e.page.update()
 
     geocode_button.on_click = find_address
@@ -851,10 +790,7 @@ def build():
                     color=colors["MUTED"],
                 ),
                 filters_container,
-
-                # NEW GEOCODING SEARCH
                 geocode_container,
-
                 result_count,
                 ft.Text(
                     "Explore on Map",
@@ -892,5 +828,3 @@ def build():
     update_results()
 
     return page_container
-
-

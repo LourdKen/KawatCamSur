@@ -170,6 +170,55 @@ def get_connection() -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
+def get_geocoding_cache(query_key):
+    """Retrieve a previously cached geocoding result."""
+
+    conn = get_connection()
+
+    try:
+        row = conn.execute(
+            """
+            SELECT latitude, longitude, display_name
+            FROM geocoding_cache
+            WHERE query_key = ?
+            """,
+            (query_key,),
+        ).fetchone()
+
+        return dict(row) if row else None
+
+    finally:
+        conn.close()
+
+
+def save_geocoding_cache(query_key, result):
+    """Save a successful geocoding result."""
+
+    conn = get_connection()
+
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO geocoding_cache (
+                    query_key,
+                    latitude,
+                    longitude,
+                    display_name
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    query_key,
+                    result["latitude"],
+                    result["longitude"],
+                    result["display_name"],
+                ),
+            )
+
+    finally:
+        conn.close()
+
 
 def init_db(seed_sports=True) -> None:
     """Create database tables and update older database columns."""

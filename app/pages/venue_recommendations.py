@@ -1,104 +1,12 @@
 ﻿
-import asyncio
-import json
 import sqlite3
-import threading
-import time
-import urllib.parse
-import urllib.request
 
 import flet as ft
 import flet_map as ftm
 
 from app import theme
+from app.geocoding import geocode_address, GeocodingError
 from app.viewmodels.venue_viewmodel import VenueViewModel
-
-# =====================================
-# NOMINATIM GEOCODING
-# =====================================
-
-_nominatim_lock = threading.Lock()
-_nominatim_cache = {}
-_nominatim_last_request = 0
-
-
-def _geocode_address_sync(query):
-    """
-    Search for an address using the OpenStreetMap Nominatim API.
-    Requests are cached and limited to one per second.
-    """
-
-    global _nominatim_last_request
-
-    cache_key = query.strip().lower()
-
-    if cache_key in _nominatim_cache:
-        return _nominatim_cache[cache_key]
-
-    with _nominatim_lock:
-
-        # Check cache again after acquiring the lock.
-        if cache_key in _nominatim_cache:
-            return _nominatim_cache[cache_key]
-
-        # Respect Nominatim's public API usage policy.
-        elapsed = time.monotonic() - _nominatim_last_request
-
-        if elapsed < 1:
-            time.sleep(1 - elapsed)
-
-        params = urllib.parse.urlencode({
-            "q": query,
-            "format": "jsonv2",
-            "limit": 1,
-            "countrycodes": "ph",
-        })
-
-        url = (
-            "https://nominatim.openstreetmap.org/search?"
-            f"{params}"
-        )
-
-        request = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "KawatCamSur/1.0"
-            },
-        )
-
-        _nominatim_last_request = time.monotonic()
-
-        with urllib.request.urlopen(
-            request,
-            timeout=15,
-        ) as response:
-
-            results = json.loads(
-                response.read().decode("utf-8")
-            )
-
-        if not results:
-            return None
-
-        result = {
-            "latitude": float(results[0]["lat"]),
-            "longitude": float(results[0]["lon"]),
-            "display_name": results[0].get(
-                "display_name",
-                query,
-            ),
-        }
-
-        _nominatim_cache[cache_key] = result
-
-        return result
-
-
-async def geocode_address(query):
-    return await asyncio.to_thread(
-        _geocode_address_sync,
-        query,
-    )
 
 
 # =====================================
@@ -377,7 +285,7 @@ def build():
             marker_layer,
 
             ftm.SimpleAttribution(
-                text="Â© OpenStreetMap contributors"
+                text="© OpenStreetMap contributors"
             ),
         ],
     )
@@ -404,6 +312,13 @@ def build():
         color=colors["MUTED"],
     )
 
+    geocode_progress = ft.ProgressRing(
+        width=18,
+        height=18,
+        stroke_width=2,
+        visible=False,
+    )
+
     # =====================================
     # FIND COORDINATES BUTTON
     # =====================================
@@ -427,7 +342,10 @@ def build():
 
         if not address_value:
 
-            geocode_status.value = "Please enter the complete address."
+            geocode_status.value = (
+                "Please enter the complete address."
+            )
+
             geocode_status.color = ft.Colors.RED
             e.page.update()
             return
@@ -448,6 +366,7 @@ def build():
         )
 
         find_coordinates_button.disabled = True
+        geocode_progress.visible = True
 
         geocode_status.value = "Searching for the address..."
         geocode_status.color = colors["MUTED"]
@@ -466,8 +385,6 @@ def build():
                 )
 
                 geocode_status.color = ft.Colors.RED
-
-                e.page.update()
                 return
 
             latitude = result["latitude"]
@@ -497,13 +414,20 @@ def build():
 
             geocode_status.color = colors["GREEN"]
 
-        except (OSError, TimeoutError, ValueError) as err:
+        except GeocodingError as err:
 
             print(f"Address geocoding error: {err}")
 
+            geocode_status.value = str(err)
+            geocode_status.color = ft.Colors.RED
+
+        except Exception as err:
+
+            print(f"Unexpected geocoding error: {err}")
+
             geocode_status.value = (
                 "Unable to search for the address. "
-                "Please check your internet connection and try again."
+                "Please try again."
             )
 
             geocode_status.color = ft.Colors.RED
@@ -511,6 +435,7 @@ def build():
         finally:
 
             find_coordinates_button.disabled = False
+            geocode_progress.visible = False
             e.page.update()
 
     find_coordinates_button.on_click = find_coordinates
@@ -669,7 +594,7 @@ def build():
                 description=description.value,
                 latitude=selected_location["latitude"],
                 longitude=selected_location["longitude"],
-                selected_sports=selected_sports.copy(),
+                selected_sports=submitted_sports,
                 other_sport=other_sport_field.value,
             )
 
@@ -828,7 +753,15 @@ def build():
                 ),
 
                 find_coordinates_button,
-                geocode_status,
+
+                ft.Row(
+                    controls=[
+                        geocode_progress,
+                        geocode_status,
+                    ],
+                    spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
 
                 ft.Divider(
                     color=colors["BORDER"],
@@ -931,5 +864,3 @@ def build():
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )
-
-

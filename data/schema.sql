@@ -344,3 +344,17 @@ CREATE TABLE IF NOT EXISTS role_permissions (
 
 CREATE INDEX IF NOT EXISTS idx_role_permissions_permission
 ON role_permissions(permission_id);
+
+-- -----------------------------------------------------
+-- GEOCODING CACHE
+-- -----------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS geocoding_cache (
+    query_key TEXT PRIMARY KEY,
+    latitude REAL NOT NULL
+        CHECK (latitude BETWEEN -90 AND 90),
+    longitude REAL NOT NULL
+        CHECK (longitude BETWEEN -180 AND 180),
+    display_name TEXT NOT NULL,
+    cached_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
