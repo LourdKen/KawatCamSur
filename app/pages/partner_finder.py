@@ -331,7 +331,7 @@ def build(current_user_id=None):
         if relationship == "connected":
             connection_controls = [
                 ft.Text(
-                    "âœ“ Connected",
+                    "| Connected",
                     color=colors["GREEN"],
                     weight=ft.FontWeight.BOLD,
                 )
@@ -572,7 +572,7 @@ def build(current_user_id=None):
         if relationship == "connected":
 
             connection_button = ft.TextButton(
-                "âœ“ Connected",
+                "| Connected",
                 style=ft.ButtonStyle(
                     color=colors["GREEN"],
                 ),
