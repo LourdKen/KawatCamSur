@@ -1339,6 +1339,10 @@ def main(page: ft.Page):
 
 init_db()
 
+from data.seed_demo import initialize_demo_accounts
+
+initialize_demo_accounts()
+
 ft.run(
     main,
     assets_dir="assets",

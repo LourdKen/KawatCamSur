@@ -1,4 +1,5 @@
 ﻿import asyncio
+import email
 import sqlite3
 
 import flet as ft
@@ -272,6 +273,11 @@ def build(on_signup=None, on_success=None):
 
         email = (email_field.value or "").strip()
         password = password_field.value or ""
+
+        print("LOGIN DEBUG")
+        print("Email received:", repr(email))
+        print("Password length:", len(password))
+        print("Database path:", __import__("database").DB_PATH)
 
         if not email or not password:
             show_error("Enter your email and password.")

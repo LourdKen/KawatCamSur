@@ -46,8 +46,9 @@ DEMO_ACCOUNTS = [
     },
 ]
 
-def seed_demo_accounts():
-    init_db(seed_sports=False)
+
+def initialize_demo_accounts():
+    """Create missing demo accounts without modifying existing accounts."""
     _get_audit_hmac_key()
 
     for account in DEMO_ACCOUNTS:
@@ -62,66 +63,50 @@ def seed_demo_accounts():
                 (account["email"],),
             ).fetchone()
 
-            if by_username or by_email:
-                if (
-                    not by_username
-                    or not by_email
-                    or by_username["user_id"] != by_email["user_id"]
-                    or by_username["role"] != account["role"]
-                ):
-                    raise RuntimeError(
-                        "Demo account conflict: "
-                        + account["username"]
-                        + ". Check the existing account before proceeding."
-                    )
-
-                user_id = by_username["user_id"]
-                conn.execute(
-                    """
-                    UPDATE users
-                    SET password_hash = ?,
-                        is_active = 1,
-                        failed_login_attempts = 0,
-                        locked_until = NULL
-                    WHERE user_id = ?
-                    """,
-                    (_hash_password(account["password"]), user_id),
-                )
-                action = "demo_account_refreshed"
-
-            else:
-                user_id = register_user(
-                    account["username"],
-                    account["email"],
-                    account["password"],
-                    account["full_name"],
-                    "Naga City",
+        if by_username or by_email:
+            if (
+                not by_username
+                or not by_email
+                or by_username["user_id"] != by_email["user_id"]
+                or by_username["role"] != account["role"]
+            ):
+                raise RuntimeError(
+                    "Demo account conflict: " + account["username"]
                 )
 
-                with get_connection() as update_conn:
-                    update_conn.execute(
-                        "UPDATE users SET role = ? WHERE user_id = ?",
-                        (account["role"], user_id),
-                    )
+            print("Already exists:", account["username"])
+            continue
 
-                action = "demo_account_seeded"
+        user_id = register_user(
+            account["username"],
+            account["email"],
+            account["password"],
+            account["full_name"],
+            "Naga City",
+        )
+
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE users SET role = ? WHERE user_id = ?",
+                (account["role"], user_id),
+            )
 
         log_event(
-            action,
+            "demo_account_seeded",
             user_id,
             "user",
             user_id,
             "Demo account role: " + account["role"],
         )
 
-        print("Ready:", account["username"], "-", account["role"])
+        print("Created:", account["username"])
 
-    print("\n=== DEMO LOGIN CREDENTIALS ===")
-    for account in DEMO_ACCOUNTS:
-        print("Role:", account["role"])
-        print("Username:", account["username"])
-        print("Password:", account["password"])
-        print()
+
+def seed_demo_accounts():
+    """Standalone demo-account setup."""
+    init_db(seed_sports=False)
+    initialize_demo_accounts()
+
 
 if __name__ == "__main__":
     seed_demo_accounts()
