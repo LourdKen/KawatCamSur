@@ -1,3 +1,15 @@
+[project]
+name = "kawatcamsur"
+version = "1.0.0"
+dependencies = [
+    "flet==0.86.5",
+    "flet-map==0.86.5",
+    "bcrypt==5.0.0",
+    "httpx==0.28.1",
+    "python-dotenv",
+    "cryptography",
+]
+
 [tool.flet.flutter.pubspec.dependency_overrides]
 jni_flutter = "1.0.3"
 shared_preferences_android = "2.4.28"

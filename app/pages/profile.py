@@ -1,4 +1,4 @@
-﻿
+
 import sqlite3
 
 import flet as ft
@@ -312,7 +312,9 @@ def build(
             e.page.update()
             return
 
+
         try:
+
             profile_viewmodel.save_profile(
                 user_id=user_id,
                 acting_user_id=acting_user_id,
@@ -322,6 +324,15 @@ def build(
                 sports=final_sports,
                 skill_level=new_skill,
             )
+
+
+            # Update local profile information after successful saving.
+            profile_data["name"] = new_name
+            profile_data["location"] = new_location
+            profile_data["skill"] = new_skill
+            profile_data["bio"] = new_bio
+            profile_data["sports"] = final_sports
+
 
             # Update local profile information after successful saving.
             profile_data["name"] = new_name

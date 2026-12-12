@@ -1,4 +1,4 @@
-﻿
+
 """
 KawatCamSur - database helper module (SQLite).
 
@@ -19,6 +19,8 @@ from pathlib import Path
 
 import bcrypt
 from dotenv import load_dotenv
+
+from app.crypto import encrypt_data, decrypt_data
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -1296,7 +1298,13 @@ def get_user(user_id):
             WHERE user_id = ?
         """, (user_id,)).fetchone()
 
-    return dict(row) if row else None
+    if row is None:
+        return None
+
+    user = dict(row)
+    user["bio"] = decrypt_data(user["bio"])
+
+    return user
 
 
 # =====================================================
@@ -1377,7 +1385,13 @@ def validate_user_session(token):
             (row["user_id"],),
         ).fetchone()
 
-    return dict(user) if user else None
+    if user is None:
+        return None
+
+    user_data = dict(user)
+    user_data["bio"] = decrypt_data(user_data["bio"])
+
+    return user_data
 
 
 def list_user_sessions(admin_id, user_id=None):
@@ -2729,6 +2743,10 @@ def save_user_profile(
 
     try:
 
+        encrypted_bio = encrypt_data(
+            bio.strip() if bio else None
+        )
+
         cursor = conn.execute("""
             UPDATE users
             SET
@@ -2739,7 +2757,7 @@ def save_user_profile(
         """, (
             full_name.strip(),
             municipality.strip() if municipality else None,
-            bio.strip() if bio else None,
+            encrypted_bio,
             user_id,
         ))
 
@@ -2810,7 +2828,12 @@ def list_partner_profiles(current_user_id=None):
             ORDER BY users.full_name, sports.name
         """).fetchall()
 
-        return [dict(row) for row in rows]
+        profiles = [dict(row) for row in rows]
+
+    for profile in profiles:
+        profile["bio"] = decrypt_data(profile["bio"])
+
+    return profiles
 
 
 # =====================================================
