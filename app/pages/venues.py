@@ -3,9 +3,8 @@ import flet as ft
 import flet_map as ftm
 
 from app import theme
-from app.geocoding import geocode_address, GeocodingError
+from app.geocoding import GeocodingError, geocode_address
 from app.viewmodels.venue_viewmodel import VenueViewModel
-
 
 # =====================================
 # BUILD SPORTS VENUES PAGE
@@ -489,7 +488,7 @@ def build():
             geocode_status.value = str(error)
             geocode_status.color = ft.Colors.RED
 
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             print(f"Unexpected geocoding error: {error}")
 
             geocode_status.value = (

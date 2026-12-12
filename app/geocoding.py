@@ -6,7 +6,6 @@ import httpx
 
 from database import get_geocoding_cache, save_geocoding_cache
 
-
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 
 HEADERS = {
