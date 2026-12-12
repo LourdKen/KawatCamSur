@@ -3,13 +3,12 @@
 
 import hashlib
 import hmac
-import secrets
 import os
+import secrets
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 from dotenv import load_dotenv
-
 
 # Load environment variables from the project's root .env file.
 BASE_DIR = Path(__file__).resolve().parent.parent

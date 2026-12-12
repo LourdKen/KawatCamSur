@@ -20,7 +20,7 @@ from pathlib import Path
 import bcrypt
 from dotenv import load_dotenv
 
-from app.crypto import encrypt_data, decrypt_data
+from app.crypto import decrypt_data, encrypt_data
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")

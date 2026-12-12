@@ -1,5 +1,4 @@
-﻿import asyncio
-import email
+import asyncio
 import sqlite3
 
 import flet as ft
