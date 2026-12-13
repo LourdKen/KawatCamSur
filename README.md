@@ -18,7 +18,7 @@ IAS demo and code walkthrough:
 
 | Phone (360 px) | Desktop (1280 px) |
 |---|---|
-| ![Phone view](assets/screenshots/phone.png) | ![Desktop view](assets/screenshots/phone.png) |
+| ![Phone view](assets/screenshots/phone.png) | ![Desktop view](assets/screenshots/desktop.png) |
 
 ## Features
 
