@@ -10,7 +10,7 @@ KawatCamSur is a multi-sport partner discovery and venue recommendation app for 
 
 App Dev demo and code walkthrough: https://www.youtube.com/watch?si=inWldwdYYG_VrkTc&fbclid=IwY2xjawWLKppleHRuA2FlbQIxMABwZG9mBWJyaWQRMVJIMEdMQWl5N09lTkg5WFZzcnRjBmFwcF9pZBAyMjIwMzkxNzg4MjAwODkyAAEfEg16vIit50kQ0JlrwHx4FeIN4Sk7Vj5VuKIW87VQ2xE25nrG5n9Xgf9_rIk_aem_g8WqStr8r3KPihVZ7AAN7A&v=oiMzzgNd06Y&feature=youtu.be
 
-IAS demo and code walkthrough: 
+IAS demo and code walkthrough: https://youtu.be/T7ps7r9nmVE?si=HYqoTw4ER7wr8iIp
 
 IAS demo and code walkthrough: 
 
