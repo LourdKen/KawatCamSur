@@ -12,7 +12,7 @@ App Dev demo and code walkthrough: https://www.youtube.com/watch?si=inWldwdYYG_V
 
 IAS demo and code walkthrough: https://youtu.be/T7ps7r9nmVE?si=HYqoTw4ER7wr8iIp
 
-IAS demo and code walkthrough: 
+SE1 Video Presentation: https://youtube.com/watch?v=ogEpNd3fBFU&si=GiT6RCGNNZOca9ru
 
 ## Screenshots
 
