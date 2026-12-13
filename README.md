@@ -6,6 +6,9 @@ KawatCamSur is a multi-sport partner discovery and venue recommendation app for 
 
 **One-sentence description:** "Our system lets users, sports organizers, auditors, and administrators find their sports partners, manage venues and sports events, and review accounts and audit logs, each only as their role permits, on user profiles, partner posts, venue records, and event records, while stopping unauthorized access and any changes to other people’s data, and every important action can be traced to a person."
 
+## Git Repository
+https://github.com/LourdKen/KawatCamSur.git
+
 ## Demo video
 
 App Dev demo and code walkthrough: https://www.youtube.com/watch?si=inWldwdYYG_VrkTc&fbclid=IwY2xjawWLKppleHRuA2FlbQIxMABwZG9mBWJyaWQRMVJIMEdMQWl5N09lTkg5WFZzcnRjBmFwcF9pZBAyMjIwMzkxNzg4MjAwODkyAAEfEg16vIit50kQ0JlrwHx4FeIN4Sk7Vj5VuKIW87VQ2xE25nrG5n9Xgf9_rIk_aem_g8WqStr8r3KPihVZ7AAN7A&v=oiMzzgNd06Y&feature=youtu.be
